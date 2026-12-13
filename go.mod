@@ -8,7 +8,7 @@ require (
 	github.com/Masterminds/semver v1.5.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-github/v62 v62.0.0
-	github.com/klauspost/compress v1.18.7
+	github.com/klauspost/compress v1.20.2
 	github.com/stoewer/go-strcase v1.3.1
 	github.com/ulikunitz/xz v0.5.15
 	golang.org/x/net v0.57.0
