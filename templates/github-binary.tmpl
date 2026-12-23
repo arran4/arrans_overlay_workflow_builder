@@ -124,6 +124,11 @@ jobs:
                 echo "Already have a newer ${releaseType:=release} release: ${releaseTypes[${releaseType:=release}]}"
                 continue
             fi
+[[- $useReleaseBase := and (gt (len .ExternalResources) 8) (not .CustomDownloadUrl) ]]
+[[- if $useReleaseBase ]]
+            # Reuse the release URL for high-variant packages to keep the Actions run command bounded.
+            release_base="https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}"
+[[- end ]]
             tmp_ebuild_file="${ebuild_dir}/${{ env.epn }}-${version}.ebuild.tmp"
 
               # shellcheck disable=SC2016
@@ -135,7 +140,7 @@ jobs:
                 echo 'EAPI=8'
                 emit_metadata_field "DESCRIPTION" "$DESCRIPTION"
                 emit_metadata_field "HOMEPAGE" "$HOMEPAGE"
-[[- template "src_uri" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" ) ]]
+[[- template "src_uri" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" "UseReleaseBase" $useReleaseBase ) ]]
                 emit_metadata_field "LICENSE" "$LICENSE"
                 echo 'SLOT="0"'
                 emit_metadata_field "KEYWORDS" "$KEYWORDS"
@@ -302,10 +307,10 @@ jobs:
 [[- end ]]
               } > "$tmp_ebuild_file"
 
-[[- template "ebuild_revision_and_manifest" (dict "WorkaroundCheckAssetSize" $.WorkaroundCheckAssetSize "ExitOnMatch" false "ExternalResources" .ExternalResources "DownloadBaseUrl" "" "CustomDownloadUrl" $.CustomDownloadUrl "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 ) ]]
+[[- template "ebuild_revision_and_manifest" (dict "WorkaroundCheckAssetSize" $.WorkaroundCheckAssetSize "ExitOnMatch" false "ExternalResources" .ExternalResources "DownloadBaseUrl" "" "CustomDownloadUrl" $.CustomDownloadUrl "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "UseReleaseBase" $useReleaseBase ) ]]
 
               failed=0
-[[- template "manifest_upsert" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" ) ]]
+[[- template "manifest_upsert" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" "UseReleaseBase" $useReleaseBase ) ]]
               if [ "$failed" -eq 1 ]; then
                   echo "Failed to generate manifest for $tag. Skipping..."
                   rm -f "$ebuild_file"
