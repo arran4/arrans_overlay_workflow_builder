@@ -106,7 +106,7 @@ Binary amd64=>test-${VERSION}.tar.gz > test > test
 	lintAction := job.Steps[positions["Lint output"]].With["action"]
 	require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 	require.NotContains(t, lintAction, "PG0802")
-	require.NotContains(t, job.Steps[positions["Commit and push changes"]].Run, "metadata/md5-cache")
+	require.Contains(t, job.Steps[positions["Commit and push changes"]].Run, "metadata/md5-cache metadata/cache")
 }
 
 func TestGenerateMd5CacheConfigurations(t *testing.T) {
@@ -246,7 +246,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802", "PG0802 must never be conditionally suppressed")
-			require.NotContains(t, commitRun, "metadata/md5-cache", "disabled GenerateMd5Cache must not stage md5-cache")
+			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache", "cache output must be published consistently")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf",
 				"Generate md5-cache step must inspect declared masters in layout.conf")
 			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy",
@@ -302,8 +302,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802")
-			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
-				"enabled GenerateMd5Cache via config must stage md5-cache")
+			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
 			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
 			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
@@ -356,8 +355,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802")
-			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
-				"enabled GenerateMd5Cache via option must stage md5-cache")
+			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
 			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
 			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
@@ -504,4 +502,3 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 		})
 	}
 }
-
