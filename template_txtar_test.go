@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/tools/txtar"
+	"gopkg.in/yaml.v3"
 )
 
 var updateTxtar = flag.Bool("update-txtar", false, "update txtar expected.yaml files")
@@ -130,6 +131,7 @@ func TestWorkflowTemplates(t *testing.T) {
 			result := string(normalizeGeneratedWorkflow(out.Bytes()))
 			validateWorkflowStepScripts(t, result)
 			assertNoDuplicateShellcheckDirectives(t, result)
+			assertDefaultBranchPushGuard(t, result)
 
 			if *updateTxtar {
 				for i := range ar.Files {
@@ -153,6 +155,35 @@ func TestWorkflowTemplates(t *testing.T) {
 				t.Errorf("generated workflow does not match full expected output for %s\nexpected:\n%s\nactual:\n%s", tc, expected, actual)
 			}
 		})
+	}
+}
+
+// Every generated updater must skip automatic writes on nondefault refs.
+// Manual dispatch and the schedule remain available.
+func assertDefaultBranchPushGuard(t *testing.T, content string) {
+	t.Helper()
+	var workflow struct {
+		On   map[string]any `yaml:"on"`
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(content), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"push", "workflow_dispatch", "schedule"} {
+		if _, ok := workflow.On[event]; !ok {
+			t.Fatalf("missing %s trigger", event)
+		}
+	}
+	if len(workflow.Jobs) == 0 {
+		t.Fatal("missing updater job")
+	}
+	const guard = "github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+	for name, job := range workflow.Jobs {
+		if job.If != guard {
+			t.Fatalf("job %s lacks the default-branch push guard: %q", name, job.If)
+		}
 	}
 }
 
