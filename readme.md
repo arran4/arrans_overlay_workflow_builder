@@ -353,7 +353,7 @@ Before changing public behaviour, tests, parsers or generation rules, see [repos
 
 ### Real-g2 integration boundary
 
-CI installs released `g2 v0.0.107` and verifies the executable's embedded Go
+CI installs released `g2 v0.0.111` and verifies the executable's embedded Go
 module version and release version stamp before running `TestRealG2_*`. A missing dependency fails CI;
 a missing local executable explicitly skips these integration tests. An installed
 executable with a different version (including a development build) fails.
@@ -407,14 +407,10 @@ Package deduplication and Manifest reconciliation maintain transactional consist
 * **Authoritative deduplication**: For packages where all referenced distfiles can be evaluated authoritatively
   (such as binary packages with static `SRC_URI`), `g2 ebuild deduplicate` removes superseded ebuilds, their
   obsolete cache entries, and prunes obsolete distfiles from `Manifest`.
-* **Uncertain source fallback and consistency preservation**: When a package inherits external eclasses
-  (e.g., AppImages inheriting `xdg-utils`), G2's source evaluation without full Portage runtime context
-  treats `SRC_URI` as uncertain. `g2 ebuild deduplicate` removes older duplicate ebuilds and their cache entries
-  but skips `CleanManifest`, which would leave orphaned `DIST` entries in `Manifest` and subsequently fail
-  `g2 lint -fail-severity error`. The workflow detects skipped cleanup and unreferenced distfiles (`g2 manifest verify`),
-  and restores both the package directory and cache entries from the backup snapshot. Both older and newer ebuilds
-  are retained along with their valid distfiles and cache entries, emitting a GitHub Actions notice:
-  `::notice title=Deduplication deferred::Manifest cleanup was skipped because directory contains uncertain ebuilds; retaining older ebuilds to maintain Manifest consistency.`
+* **Uncertain sources**: G2 defers the whole package when retained ebuild source
+  lists cannot be evaluated authoritatively (for example, inherited eclasses
+  without the required Portage/master context). Existing ebuilds, cache entries
+  and Manifest records remain unchanged so the package can be retried later.
 * **Fail-closed error handling**: If `g2 ebuild deduplicate` or `g2 manifest verify` fails (exits non-zero),
   both the package directory and cache entries are restored from the snapshot before failing closed, ensuring
   that no partially deleted or inconsistent package state is committed.

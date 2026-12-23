@@ -495,13 +495,11 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.Contains(t, dedupRun, "backup_dir=$(mktemp -d)", "must snapshot ebuild_dir to backup_dir")
 			require.Contains(t, dedupRun, "metadata/md5-cache", "must include metadata/md5-cache in rollback snapshot")
 			require.Contains(t, dedupRun, "g2 ebuild deduplicate \"${ebuild_dir}\"", "must run g2 ebuild deduplicate")
-			require.Contains(t, dedupRun, "skipped cleanup: directory contains uncertain ebuilds", "must detect uncertain ebuilds cleanup skip")
+			require.NotContains(t, dedupRun, "skipped cleanup: directory contains uncertain ebuilds", "must not infer native deferral by scraping historical diagnostic text")
 			require.Contains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\"", "must verify manifest after deduplication")
-			require.NotContains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\" 2>\"${manifest_verify_err}\" || true", "must not swallow manifest verify failures")
-			require.Contains(t, dedupRun, "EXTRA in manifest:", "must detect extra manifest entries")
-			require.Contains(t, dedupRun, "retaining older ebuilds to maintain Manifest consistency", "must log notice when deduplication is deferred")
+			require.NotContains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\" || true", "must not swallow manifest verify failures")
+			require.NotContains(t, dedupRun, "EXTRA in manifest:", "must rely on native deduplication policy, not post-hoc diagnostic parsing")
 			require.Contains(t, dedupRun, "restore_dedup_snapshot", "must restore full snapshot on fallback or error")
 		})
 	}
 }
-
