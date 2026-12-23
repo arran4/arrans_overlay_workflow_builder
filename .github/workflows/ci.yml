@@ -391,7 +391,7 @@ jobs:
       - name: Install g2
         uses: arran4/g2-action@v1.2
         with:
-          version: v0.0.107
+          version: v0.0.111
       - name: Unit and real-g2 generator integration tests
         run: go test ./... -v
       - name: Validate downstream workflow generation

@@ -23,7 +23,7 @@ import (
 
 // Pinned released g2 version and verification
 const (
-	pinnedG2Version = "v0.0.107"
+	pinnedG2Version = "v0.0.111"
 )
 
 func verifyG2Available(t *testing.T) string {
@@ -42,7 +42,7 @@ func verifyG2Available(t *testing.T) string {
 	return g2Path
 }
 
-// g2 v0.0.107 has no version subcommand. The released Go executable carries
+// The released Go executable carries
 // module build metadata (including a +dirty suffix in the official release).
 func validateG2BuildInfo(info *debug.BuildInfo) error {
 	if info.Path != "github.com/arran4/g2/cmd/g2" || info.Main.Path != "github.com/arran4/g2" ||
@@ -64,9 +64,9 @@ func validateG2BuildInfo(info *debug.BuildInfo) error {
 }
 
 func TestPinnedG2BuildInfo(t *testing.T) {
-	for _, version := range []string{pinnedG2Version, pinnedG2Version + "+dirty", "(devel)", "v0.0.106", "v0.0.1070"} {
+	for _, version := range []string{pinnedG2Version, pinnedG2Version + "+dirty", "(devel)", "v0.0.107", "v0.0.1110"} {
 		t.Run(version, func(t *testing.T) {
-			info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-ldflags", Value: "-s -w -X main.version=0.0.107"}}, Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: version}}
+			info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-ldflags", Value: "-s -w -X main.version=" + strings.TrimPrefix(pinnedG2Version, "v")}}, Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: version}}
 			err := validateG2BuildInfo(info)
 			if version == pinnedG2Version || version == pinnedG2Version+"+dirty" {
 				require.NoError(t, err)
@@ -1657,10 +1657,8 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 // TestIssue1034_Scenario1_AppImageUpgrade_UnavailableMasters_ConsistentManifest reproduces the exact failure
 // observed in arrans_overlay PR #991 / issue #1034:
 // Upgrading an AppImage ebuild (inheriting xdg-utils) on a runner without Gentoo master context.
-// Deduplication runs g2 ebuild deduplicate, which removes the older 0.1.35 ebuild but skips Manifest
-// cleanup because 0.1.46 is uncertain.
-// The workflow detects unauthoritative cleanup and extra manifest entries, and safely retains older
-// ebuilds so that strict g2 lint passes with zero errors and no orphaned DIST entries.
+// G2 defers source-uncertain deduplication before mutating the package, keeping
+// both ebuilds, their cache entries and referenced distfiles consistent.
 func TestIssue1034_Scenario1_AppImageUpgrade_UnavailableMasters_ConsistentManifest(t *testing.T) {
 	verifyG2Available(t)
 	overlayDir, cleanup := setupMultiMasterG2Overlay(t, "gentoo guru hyproverlay")
@@ -1800,17 +1798,17 @@ DesktopFile flutter-google-datastore.desktop
 	dedupCmd.Dir = overlayDir
 	dedupOut, err := dedupCmd.CombinedOutput()
 	require.NoError(t, err, "Deduplicate ebuilds step must succeed: %s", string(dedupOut))
-	require.Contains(t, string(dedupOut), "Deduplication deferred")
+	require.Contains(t, string(dedupOut), "deferred (source-uncertain)")
 
 	// Both ebuilds must be present
 	_, stat0135 := os.Stat(filepath.Join(pkgDir, "flutter-google-datastore-appimage-0.1.35.ebuild"))
-	require.NoError(t, stat0135, "0.1.35 ebuild must be retained when manifest cleanup was skipped")
+	require.NoError(t, stat0135, "0.1.35 ebuild must be retained when source authority is unavailable")
 	_, stat0146 := os.Stat(ebuild0146Path)
 	require.NoError(t, stat0146, "0.1.46 ebuild must be present")
 
-	// Old-version md5-cache entry and unrelated package cache entry must both be intact after rollback
+	// Old-version md5-cache entry and unrelated package cache entry must both remain intact
 	restoredCacheBytes, err := os.ReadFile(oldCachePath)
-	require.NoError(t, err, "0.1.35 md5-cache entry must be restored alongside 0.1.35 ebuild")
+	require.NoError(t, err, "0.1.35 md5-cache entry must remain alongside 0.1.35 ebuild")
 	require.Equal(t, oldCacheContent, string(restoredCacheBytes))
 	unrelatedCacheBytes, err := os.ReadFile(unrelatedCachePath)
 	require.NoError(t, err, "unrelated md5-cache entry must remain untouched")
@@ -1955,7 +1953,7 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 	dedupCmd.Dir = overlayDir
 	dedupOut, err := dedupCmd.CombinedOutput()
 	require.NoError(t, err, "Deduplicate ebuilds step must succeed: %s", string(dedupOut))
-	require.NotContains(t, string(dedupOut), "Deduplication deferred")
+	require.NotContains(t, string(dedupOut), "deferred (source-uncertain)")
 
 	// Obsolete 1.0.0 ebuild must be removed
 	_, stat100 := os.Stat(filepath.Join(pkgDir, "mytool-bin-1.0.0.ebuild"))
@@ -2016,13 +2014,19 @@ KEYWORDS="~amd64"
 		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "mytool-bin-1.0.0-r1.ebuild"), []byte(ebuildTemplate), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "mytool-bin-1.0.0-r2.ebuild"), []byte(ebuildTemplate), 0644))
 
-		manifestContent := `DIST mytool-bin-1.0.0.tar.gz 10 BLAKE2B 00 SHA512 00
-DIST 1.0.0-shared.tar.gz 10 BLAKE2B 00 SHA512 00
-DIST 1.0.0-r1.patch 10 BLAKE2B 00 SHA512 00
-DIST mytool-bin-1.0.0-r1.sig 10 BLAKE2B 00 SHA512 00
-DIST 1.0.0-r2.patch 10 BLAKE2B 00 SHA512 00
-DIST mytool-bin-1.0.0-r2.sig 10 BLAKE2B 00 SHA512 00
-`
+		// All fixture entries share ten controlled bytes; use actual digests so
+		// structural Manifest validation cannot be mistaken for a revision bug.
+		const blake2Digest = "52a092c005b621bd57e501a0aed950a76fefbb00d07aa43dadd6f53402cc25413749f0d3c62e8ca0a7dbae344841adea51d53f8b61d969a15d4a6318b576b8ac"
+		const sha512Digest = "bb96c2fc40d2d54617d6f276febe571f623a8dadf0b734855299b0e107fda32cf6b69f2da32b36445d73690b93cbd0f7bfc20e0f7f28553d2a4428f23b716e90"
+		var manifest strings.Builder
+		for _, distfile := range []string{
+			"mytool-bin-1.0.0.tar.gz", "1.0.0-shared.tar.gz",
+			"1.0.0-r1.patch", "mytool-bin-1.0.0-r1.sig",
+			"1.0.0-r2.patch", "mytool-bin-1.0.0-r2.sig",
+		} {
+			fmt.Fprintf(&manifest, "DIST %s 10 BLAKE2B %s SHA512 %s\n", distfile, blake2Digest, sha512Digest)
+		}
+		manifestContent := manifest.String()
 		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "Manifest"), []byte(manifestContent), 0644))
 
 		metadataXML := `<?xml version="1.0" encoding="UTF-8"?>
@@ -2074,11 +2078,33 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 		}
 		require.NotEmpty(t, dedupScript)
 
+		// A native deduplication can succeed yet the independent Manifest
+		// verifier reject malformed hashes. Keep the pre-dedup package intact.
+		malformed := strings.Replace(manifestContent, "BLAKE2B "+blake2Digest, "BLAKE2B 00", 1)
+		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "Manifest"), []byte(malformed), 0644))
+		invalidCmd := exec.Command("bash", "-c", "set -euo pipefail\n"+dedupScript)
+		invalidCmd.Dir = overlayDir
+		invalidOut, err := invalidCmd.CombinedOutput()
+		require.Error(t, err, "invalid native Manifest must stop publication: %s", string(invalidOut))
+		require.Contains(t, string(invalidOut), "digest length")
+		for _, name := range []string{"mytool-bin-1.0.0-r1.ebuild", "mytool-bin-1.0.0-r2.ebuild"} {
+			body, err := os.ReadFile(filepath.Join(pkgDir, name))
+			require.NoError(t, err)
+			require.Equal(t, ebuildTemplate, string(body))
+		}
+		cache, err := os.ReadFile(filepath.Join(md5CacheCatDir, "mytool-bin-1.0.0-r1"))
+		require.NoError(t, err)
+		require.Equal(t, "EAPI=8\n_md5_=r1\n", string(cache))
+		rolledBack, err := os.ReadFile(filepath.Join(pkgDir, "Manifest"))
+		require.NoError(t, err)
+		require.Equal(t, malformed, string(rolledBack))
+		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "Manifest"), []byte(manifestContent), 0644))
+
 		dedupCmd := exec.Command("bash", "-c", "set -euo pipefail\n"+dedupScript)
 		dedupCmd.Dir = overlayDir
 		dedupOut, err := dedupCmd.CombinedOutput()
 		require.NoError(t, err, "Deduplicate ebuilds step must succeed: %s", string(dedupOut))
-		require.NotContains(t, string(dedupOut), "Deduplication deferred")
+		require.NotContains(t, string(dedupOut), "deferred (source-uncertain)")
 
 		// -r1 ebuild and its md5-cache must be removed; -r2 must remain
 		_, statR1 := os.Stat(filepath.Join(pkgDir, "mytool-bin-1.0.0-r1.ebuild"))
@@ -2187,7 +2213,11 @@ Binary amd64=>flutter_google_datastore-${TAG}-linux.AppImage > flutter-google-da
 		require.NoError(t, err, "Deduplicate ebuilds step must succeed: %s", string(dedupOut))
 
 		_, stat0135 := os.Stat(filepath.Join(pkgDir, "flutter-google-datastore-appimage-0.1.35.ebuild"))
-		require.True(t, os.IsNotExist(stat0135), "older revision 0.1.35 must be removed")
+		require.NoError(t, stat0135, "older revision must remain when inherited SRC_URI is uncertain")
+		require.Contains(t, string(dedupOut), "deferred (source-uncertain)")
+		manifestAfter, err := os.ReadFile(filepath.Join(pkgDir, "Manifest"))
+		require.NoError(t, err)
+		require.Equal(t, manifest0135, string(manifestAfter), "deferred package Manifest must remain byte-identical")
 		_, stat0135r1 := os.Stat(filepath.Join(pkgDir, "flutter-google-datastore-appimage-0.1.35-r1.ebuild"))
 		require.NoError(t, stat0135r1, "superseding revision 0.1.35-r1 must remain")
 
