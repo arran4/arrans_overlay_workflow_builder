@@ -449,11 +449,72 @@ jobs:
           action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
 
       - name: Commit and push changes
+        env:
+          GENERATED_TAG: ${{ steps.process_releases.outputs.generated_tag }}
         run: |
-          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
-          git add "./${ebuild_dir}"
-          if git commit -m "Add ebuilds for new ${{ env.epn }} releases tag ${generated_tag}"; then
-            git pull --rebase &&
-            git push
-          fi || true
+
+          set -euo pipefail
+          ebuild_dir="${{ env.ecn }}/${{ env.epn }}"
+          git diff --cached --quiet || { echo "Refusing to commit pre-staged changes" >&2; exit 1; }
+          branch=$(git symbolic-ref --short HEAD)
+          base=$(git rev-parse HEAD)
+          remote_ref="refs/remotes/origin/${branch}"
+          test "$(git rev-parse --verify "${remote_ref}")" = "${base}"
+          # Associate cache entries with actual current or deleted package recipes.
+          recipes=$(git ls-files --cached --others --exclude-standard -- "${ebuild_dir}")
+          owned=("${ebuild_dir}")
+          scope=("${ebuild_dir}")
+          while IFS= read -r path; do
+            if [ "${path%/*}" != "${ebuild_dir}" ]; then continue; fi
+            case "${path}" in *.ebuild) ;; *) continue ;; esac
+            pf=${path##*/}
+            for root in metadata/md5-cache metadata/cache; do
+              cache="${root}/${{ env.ecn }}/${pf%.ebuild}"
+              # Check concurrent additions even if this cache path is currently absent.
+              scope+=("${cache}")
+              if [ -e "${cache}" ] || [ -L "${cache}" ]; then
+                owned+=("${cache}")
+              elif git ls-files --error-unmatch -- "${cache}" >/dev/null 2>&1; then
+                if [ -f "${path}" ]; then
+                  echo "Refusing to delete cache for retained recipe ${path}" >&2
+                  exit 1
+                fi
+                owned+=("${cache}")
+              fi
+            done
+          done <<< "${recipes}"
+          git add -A -- "${owned[@]}"
+          untracked=$(git ls-files --others --exclude-standard)
+          if ! git diff --quiet || [ -n "${untracked}" ]; then
+            echo "Refusing to publish a worktree with changes outside the package" >&2
+            git status --short
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "No package changes to publish."
+            exit 0
+          fi
+          git commit -m "Add ebuilds for ${{ env.epn }} release ${GENERATED_TAG}"
+          status=$(git status --porcelain)
+          test -z "${status}"
+          # Retry only a fast-forward remote advance that did not change owned paths.
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:refs/heads/${branch}"; then exit 0; fi
+            git fetch --no-tags origin "refs/heads/${branch}:${remote_ref}"
+            remote=$(git rev-parse "${remote_ref}")
+            if git merge-base --is-ancestor HEAD "${remote}"; then exit 0; fi
+            if [ "${remote}" = "${base}" ] || [ "${attempt}" = 3 ] ||
+               ! git merge-base --is-ancestor "${base}" "${remote}" ||
+               ! git diff --quiet "${base}" "${remote}" -- "${scope[@]}"; then
+              echo "Publication failed or the package changed remotely; refusing to replay." >&2
+              exit 1
+            fi
+            if ! git rebase --no-autostash "${remote}"; then
+              git rebase --abort
+              exit 1
+            fi
+            base="${remote}"
+          done
+          exit 1
+
         if: steps.process_releases.outputs.generated_tag

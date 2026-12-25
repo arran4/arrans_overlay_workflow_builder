@@ -155,7 +155,8 @@ Symlink test=>/usr/bin/test
 				resolvedScript := resolveGithubEnv(runScript)
 
 				if step["name"] == "Commit and push changes" {
-					resolvedScript = "generated_tag=v1.0.0\n" + resolvedScript
+					// Publication uses real Git in TestPackagePublication, not this command mock.
+					continue
 				}
 
 				// For the multi-architecture case, verify variables
@@ -534,7 +535,8 @@ Symlink test=>/usr/bin/test
 
 				// Make sure we have the pipeline partials available
 				if step["name"] == "Commit and push changes" {
-					resolvedScript = "generated_tag=2.0.0\n" + resolvedScript
+					// Publication uses real Git in TestPackagePublication, not this command mock.
+					continue
 				}
 				err := os.MkdirAll(filepath.Join(tempDir, "templates", "_partials"), 0755)
 				require.NoError(t, err)

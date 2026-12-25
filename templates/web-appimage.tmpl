@@ -279,16 +279,10 @@ jobs:
           action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
 
       - name: Commit and push changes
+        env:
+          GENERATED_TAG: ${{ steps.find_appimage.outputs.version }}
         run: |
-          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
-          git add "${ebuild_dir}"
-          [[ if .FeatureGenerateMd5Cache ]]
-          git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true
-          [[ end ]]
-          if git commit -m "Add ebuild for version ${version}"; then
-            git pull --rebase &&
-            git push
-          fi || true
+[[ template "commit_and_push" . ]]
         if: steps.find_appimage.outputs.version
 [[ if .CustomJobSteps ]]
 [[ indent "      " .CustomJobSteps ]]
