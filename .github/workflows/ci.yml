@@ -388,11 +388,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Resolve latest published g2
+        id: g2-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/arran4/g2/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Install g2
         uses: arran4/g2-action@v1.2
         with:
-          version: v0.0.112
+          version: ${{ steps.g2-release.outputs.tag }}
       - name: Unit and real-g2 generator integration tests
+        env:
+          G2_EXPECTED_VERSION: ${{ steps.g2-release.outputs.tag }}
         run: go test ./... -v
       - name: Validate downstream workflow generation
         run: |
