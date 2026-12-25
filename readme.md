@@ -353,12 +353,16 @@ Before changing public behaviour, tests, parsers or generation rules, see [repos
 
 ### Real-g2 integration boundary
 
-CI installs released `g2 v0.0.112` and verifies the executable's embedded Go
-module version and release version stamp before running `TestRealG2_*`. A missing dependency fails CI;
-a missing local executable explicitly skips these integration tests. An installed
-executable with a different version (including a development build) fails.
-The official release includes `+dirty` in its module version; that release suffix
-is accepted. Install the released executable rather than substituting a mock.
+CI resolves the latest published G2 release once, installs that release, and
+verifies the executable's embedded Go module version and linker version stamp
+against the resolved tag before running `TestRealG2_*`. This catches downstream
+regressions with new G2 releases without requiring a Builder version bump.
+A missing dependency fails CI; a missing local executable explicitly skips the
+integration tests. Local testing accepts any stable version-stamped G2 release;
+set `G2_EXPECTED_VERSION` to require a specific tag. Development builds,
+module replacements and mismatched version stamps fail. The official release
+may include `+dirty` in its module version. Install the released executable
+rather than substituting a mock.
 
 These tests execute generated updater scripts against controlled HTTP assets,
 then run real g2 cache generation and lint. Their disposable overlay contains

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -21,33 +22,40 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Pinned released g2 version and verification
-const (
-	pinnedG2Version = "v0.0.112"
-)
+// CI resolves the latest published release once and passes that tag here.
+var g2ReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 func verifyG2Available(t *testing.T) string {
 	t.Helper()
+	inCI := os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true"
+	expectedVersion := os.Getenv("G2_EXPECTED_VERSION")
+	if inCI {
+		require.Regexp(t, g2ReleaseVersion, expectedVersion, "CI must provide the latest published G2 release tag")
+	}
 	g2Path, err := exec.LookPath("g2")
 	if err != nil {
-		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatalf("required real g2 %s executable missing: %v", pinnedG2Version, err)
+		if inCI {
+			t.Fatalf("required real g2 %s executable missing: %v", expectedVersion, err)
 		}
-		t.Skipf("optional local real-g2 integration skipped: install released g2 %s (CI requires it)", pinnedG2Version)
+		t.Skip("optional local real-g2 integration skipped: install a released g2 executable (CI requires it)")
 	}
 	info, err := buildinfo.ReadFile(g2Path)
 	require.NoError(t, err, "read g2 executable build metadata")
-	require.NoError(t, validateG2BuildInfo(info), "real-g2 dependency must match the pinned release")
-	t.Logf("Running real g2 tests against pinned version %s (path: %s)", pinnedG2Version, g2Path)
+	require.NoError(t, validateG2BuildInfo(info, expectedVersion), "real-g2 dependency must be a version-stamped release")
+	t.Logf("Running real g2 tests against version %s (path: %s)", info.Main.Version, g2Path)
 	return g2Path
 }
 
-// The released Go executable carries
-// module build metadata (including a +dirty suffix in the official release).
-func validateG2BuildInfo(info *debug.BuildInfo) error {
+// The released Go executable carries module build metadata and a version
+// linker stamp. Official releases may append +dirty to the module version.
+func validateG2BuildInfo(info *debug.BuildInfo, expectedVersion string) error {
+	version := strings.TrimSuffix(info.Main.Version, "+dirty")
 	if info.Path != "github.com/arran4/g2/cmd/g2" || info.Main.Path != "github.com/arran4/g2" ||
-		strings.TrimSuffix(info.Main.Version, "+dirty") != pinnedG2Version || info.Main.Replace != nil {
-		return fmt.Errorf("expected released g2 %s; executable is %s (%s %s)", pinnedG2Version, info.Path, info.Main.Path, info.Main.Version)
+		!g2ReleaseVersion.MatchString(version) || info.Main.Replace != nil {
+		return fmt.Errorf("expected released g2; executable is %s (%s %s)", info.Path, info.Main.Path, info.Main.Version)
+	}
+	if expectedVersion != "" && version != expectedVersion {
+		return fmt.Errorf("expected g2 %s, got %s", expectedVersion, info.Main.Version)
 	}
 	for _, setting := range info.Settings {
 		if setting.Key != "-ldflags" {
@@ -55,28 +63,36 @@ func validateG2BuildInfo(info *debug.BuildInfo) error {
 		}
 		fields := strings.Fields(setting.Value)
 		for i := 0; i+1 < len(fields); i++ {
-			if fields[i] == "-X" && fields[i+1] == "main.version="+strings.TrimPrefix(pinnedG2Version, "v") {
+			if fields[i] == "-X" && fields[i+1] == "main.version="+strings.TrimPrefix(version, "v") {
 				return nil
 			}
 		}
 	}
-	return fmt.Errorf("g2 %s is not a version-stamped release executable", pinnedG2Version)
+	return fmt.Errorf("g2 %s is not a version-stamped release executable", version)
 }
 
-func TestPinnedG2BuildInfo(t *testing.T) {
-	for _, version := range []string{pinnedG2Version, pinnedG2Version + "+dirty", "(devel)", "v0.0.107", "v0.0.1110"} {
+func TestReleasedG2BuildInfo(t *testing.T) {
+	const expectedVersion = "v1.2.3"
+	for _, version := range []string{expectedVersion, expectedVersion + "+dirty", "(devel)", "v1.2.2", "v1.2.30", "v1.2.3-rc.1"} {
 		t.Run(version, func(t *testing.T) {
-			info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-ldflags", Value: "-s -w -X main.version=" + strings.TrimPrefix(pinnedG2Version, "v")}}, Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: version}}
-			err := validateG2BuildInfo(info)
-			if version == pinnedG2Version || version == pinnedG2Version+"+dirty" {
+			info := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-ldflags", Value: "-s -w -X main.version=1.2.3"}}, Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: version}}
+			err := validateG2BuildInfo(info, expectedVersion)
+			if version == expectedVersion || version == expectedVersion+"+dirty" {
 				require.NoError(t, err)
+				require.NoError(t, validateG2BuildInfo(info, ""))
 			} else {
 				require.Error(t, err)
+				require.Error(t, validateG2BuildInfo(info, ""))
 			}
 		})
 	}
-	require.Error(t, validateG2BuildInfo(&debug.BuildInfo{Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: pinnedG2Version}}))
-	require.Error(t, validateG2BuildInfo(&debug.BuildInfo{Main: debug.Module{Version: pinnedG2Version}}))
+	otherRelease := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-ldflags", Value: "-X main.version=2.0.0"}}, Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: "v2.0.0"}}
+	require.NoError(t, validateG2BuildInfo(otherRelease, ""))
+	require.Error(t, validateG2BuildInfo(otherRelease, expectedVersion))
+	otherRelease.Main.Replace = &debug.Module{Path: "./local"}
+	require.Error(t, validateG2BuildInfo(otherRelease, ""))
+	require.Error(t, validateG2BuildInfo(&debug.BuildInfo{Path: "github.com/arran4/g2/cmd/g2", Main: debug.Module{Path: "github.com/arran4/g2", Version: expectedVersion}}, expectedVersion))
+	require.Error(t, validateG2BuildInfo(&debug.BuildInfo{Main: debug.Module{Version: expectedVersion}}, expectedVersion))
 }
 
 func setupHermeticG2Overlay(t *testing.T) (string, func()) {
