@@ -23,7 +23,7 @@ import (
 
 // Pinned released g2 version and verification
 const (
-	pinnedG2Version = "v0.0.111"
+	pinnedG2Version = "v0.0.112"
 )
 
 func verifyG2Available(t *testing.T) string {
@@ -1255,7 +1255,9 @@ DesktopFile flutter-google-datastore.desktop
 	cacheCmd.Dir = overlayDir
 	cacheOut, err := cacheCmd.CombinedOutput()
 	require.NoError(t, err, "Generate md5-cache step must not fail in CI mode: %s", string(cacheOut))
-	require.Contains(t, string(cacheOut), "Authoritative md5-cache generation requires unavailable master repository context")
+	require.Contains(t, string(cacheOut), "Cache preserved:")
+	require.Contains(t, string(cacheOut), "unavailable masters permitted by CI policy")
+	require.NotContains(t, string(cacheOut), "Cache generation completed successfully.")
 
 	// Crucial invariant: no false green cache file was published
 	md5CachePath := filepath.Join(overlayDir, "metadata", "md5-cache", "app-misc", "flutter-google-datastore-appimage-0.1.35")
@@ -1370,7 +1372,9 @@ DesktopFile lemmy-notify.desktop
 	cacheCmd.Dir = overlayDir
 	cacheOut, err := cacheCmd.CombinedOutput()
 	require.NoError(t, err, "Generate md5-cache step must not fail in CI mode: %s", string(cacheOut))
-	require.Contains(t, string(cacheOut), "Authoritative md5-cache generation requires unavailable master repository context")
+	require.Contains(t, string(cacheOut), "Cache preserved:")
+	require.Contains(t, string(cacheOut), "unavailable masters permitted by CI policy")
+	require.NotContains(t, string(cacheOut), "Cache generation completed successfully.")
 
 	// Verify no false green cache file was created
 	md5CachePath := filepath.Join(overlayDir, "metadata", "md5-cache", "net-im", "lemmy-notify-appimage-0.0.4")
@@ -1533,7 +1537,22 @@ KEYWORDS="~amd64"
 		cacheCmd := exec.Command("g2", "cache", "generate", "-repo", overlayDir, fmt.Sprintf("-master-repo=%s", g2MastersEnv), "app-misc/real-xdg-app")
 		out, err := cacheCmd.CombinedOutput()
 		require.Error(t, err, "g2 cache generate without Portage must fail closed on control flow eclasses")
-		require.Contains(t, string(out), "contains control flow or an unmodelled command; canonical cache metadata requires Portage evaluation")
+		require.Contains(t, string(out), "Portage metadata evaluation unavailable in ci mode")
+
+		// The CI opt-in preserves existing bytes and does not claim fresh metadata.
+		cachePath := filepath.Join(overlayDir, "metadata", "md5-cache", "app-misc", "real-xdg-app-1.0")
+		require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0755))
+		oldCache := []byte("DESCRIPTION=previous cache\n_md5_=previous\n")
+		require.NoError(t, os.WriteFile(cachePath, oldCache, 0644))
+		skipCmd := exec.Command("g2", "cache", "generate", "--skip-on-unavailable-metadata", "-repo", overlayDir, fmt.Sprintf("-master-repo=%s", g2MastersEnv), "app-misc/real-xdg-app")
+		skipOut, err := skipCmd.CombinedOutput()
+		require.NoError(t, err, "%s", skipOut)
+		require.Contains(t, string(skipOut), "Cache preserved:")
+		require.NotContains(t, string(skipOut), "Cache generation completed successfully.")
+		gotCache, err := os.ReadFile(cachePath)
+		require.NoError(t, err)
+		require.Equal(t, oldCache, gotCache)
+		require.NoError(t, os.Remove(cachePath))
 
 		// Verify that g2 cache verify in CI mode reports explicit skip
 		verifyCmd := exec.Command("g2", "cache", "verify", "-mode=ci", "-repo", overlayDir, "app-misc/real-xdg-app")
@@ -1827,7 +1846,9 @@ DesktopFile flutter-google-datastore.desktop
 	cacheCmd.Dir = overlayDir
 	cacheOut, err := cacheCmd.CombinedOutput()
 	require.NoError(t, err, "Generate md5-cache must succeed in CI mode: %s", string(cacheOut))
-	require.Contains(t, string(cacheOut), "Authoritative md5-cache generation requires unavailable master repository context")
+	require.Contains(t, string(cacheOut), "Cache preserved:")
+	require.Contains(t, string(cacheOut), "unavailable masters permitted by CI policy")
+	require.NotContains(t, string(cacheOut), "Cache generation completed successfully.")
 
 	// Step 4: Lint output
 	actionStr := stepMap["Lint output"]["with"].(map[string]any)["action"].(string)

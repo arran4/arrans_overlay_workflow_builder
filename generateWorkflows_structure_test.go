@@ -249,10 +249,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.NotContains(t, commitRun, "metadata/md5-cache", "disabled GenerateMd5Cache must not stage md5-cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf",
 				"Generate md5-cache step must inspect declared masters in layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy",
-				"Generate md5-cache step must handle unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation",
-				"Generate md5-cache step must handle Portage evaluation requirement")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 
 		t.Run(tc.name+"/EnabledViaConfigFeature", func(t *testing.T) {
@@ -305,8 +304,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
 				"enabled GenerateMd5Cache via config must stage md5-cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 
 		t.Run(tc.name+"/EnabledViaGlobalOption", func(t *testing.T) {
@@ -359,8 +359,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
 				"enabled GenerateMd5Cache via option must stage md5-cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 	}
 }
