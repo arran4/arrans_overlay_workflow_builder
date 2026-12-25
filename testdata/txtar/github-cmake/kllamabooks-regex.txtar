@@ -394,33 +394,7 @@ jobs:
             master_arg=$(IFS=","; echo "${resolved_masters[*]}")
             master_flags+=("-master-repo=${master_arg}")
           fi
-          if [ "${#master_flags[@]}" -gt 0 ]; then
-            g2_cache_cmd=(g2 cache generate "${master_flags[@]}" "${{ env.ecn }}/${{ env.epn }}")
-          else
-            g2_cache_cmd=(g2 cache generate "${{ env.ecn }}/${{ env.epn }}")
-          fi
-          cache_err_file=$(mktemp)
-          if "${g2_cache_cmd[@]}" 2>"$cache_err_file"; then
-            cat "$cache_err_file" >&2
-            rm -f "$cache_err_file"
-          else
-            gen_rc=$?
-            cat "$cache_err_file" >&2
-            if grep -q "unavailable masters permitted by CI policy" "$cache_err_file"; then
-              rm -f "$cache_err_file"
-              rm -f "metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-"* 2>/dev/null || true
-              rmdir "metadata/md5-cache/${{ env.ecn }}" 2>/dev/null || true
-              echo "::notice title=md5-cache skipped::Authoritative md5-cache generation requires unavailable master repository context; skipping cache generation per CI policy."
-            elif grep -q "canonical cache metadata requires Portage evaluation" "$cache_err_file" && ! command -v portageq >/dev/null 2>&1; then
-              rm -f "$cache_err_file"
-              rm -f "metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-"* 2>/dev/null || true
-              rmdir "metadata/md5-cache/${{ env.ecn }}" 2>/dev/null || true
-              echo "::notice title=md5-cache skipped::Inherited eclasses require Portage evaluation which is unavailable on runner; skipping cache generation per CI policy."
-            else
-              rm -f "$cache_err_file"
-              exit "$gen_rc"
-            fi
-          fi
+          g2 cache generate --skip-on-unavailable-metadata "${master_flags[@]}" "${{ env.ecn }}/${{ env.epn }}"
 
       - name: Lint output
         if: steps.process_releases.outputs.generated_tag

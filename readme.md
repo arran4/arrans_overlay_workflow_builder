@@ -353,7 +353,7 @@ Before changing public behaviour, tests, parsers or generation rules, see [repos
 
 ### Real-g2 integration boundary
 
-CI installs released `g2 v0.0.111` and verifies the executable's embedded Go
+CI installs released `g2 v0.0.112` and verifies the executable's embedded Go
 module version and release version stamp before running `TestRealG2_*`. A missing dependency fails CI;
 a missing local executable explicitly skips these integration tests. An installed
 executable with a different version (including a development build) fails.

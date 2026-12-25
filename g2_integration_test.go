@@ -23,7 +23,7 @@ import (
 
 // Pinned released g2 version and verification
 const (
-	pinnedG2Version = "v0.0.111"
+	pinnedG2Version = "v0.0.112"
 )
 
 func verifyG2Available(t *testing.T) string {
@@ -1534,6 +1534,21 @@ KEYWORDS="~amd64"
 		out, err := cacheCmd.CombinedOutput()
 		require.Error(t, err, "g2 cache generate without Portage must fail closed on control flow eclasses")
 		require.Contains(t, string(out), "contains control flow or an unmodelled command; canonical cache metadata requires Portage evaluation")
+
+		// The CI opt-in preserves existing bytes and does not claim fresh metadata.
+		cachePath := filepath.Join(overlayDir, "metadata", "md5-cache", "app-misc", "real-xdg-app-1.0")
+		require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0755))
+		oldCache := []byte("DESCRIPTION=previous cache\n_md5_=previous\n")
+		require.NoError(t, os.WriteFile(cachePath, oldCache, 0644))
+		skipCmd := exec.Command("g2", "cache", "generate", "--skip-on-unavailable-metadata", "-repo", overlayDir, fmt.Sprintf("-master-repo=%s", g2MastersEnv), "app-misc/real-xdg-app")
+		skipOut, err := skipCmd.CombinedOutput()
+		require.NoError(t, err, "%s", skipOut)
+		require.Contains(t, string(skipOut), "Cache preserved:")
+		require.NotContains(t, string(skipOut), "Cache generation completed successfully.")
+		gotCache, err := os.ReadFile(cachePath)
+		require.NoError(t, err)
+		require.Equal(t, oldCache, gotCache)
+		require.NoError(t, os.Remove(cachePath))
 
 		// Verify that g2 cache verify in CI mode reports explicit skip
 		verifyCmd := exec.Command("g2", "cache", "verify", "-mode=ci", "-repo", overlayDir, "app-misc/real-xdg-app")
