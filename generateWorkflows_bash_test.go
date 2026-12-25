@@ -219,9 +219,10 @@ func TestPackagePublication(t *testing.T) {
 				put(t, work, "outside", "outside mutation")
 			case "remote independent", "remote owned", "remote cache addition":
 				path := "outside"
-				if scenario == "remote owned" {
+				switch scenario {
+				case "remote owned":
 					path = recipe
-				} else if scenario == "remote cache addition" {
+				case "remote cache addition":
 					path = "metadata/cache/app-admin/test-bin-1.0"
 				}
 				put(t, competitor, path, "remote mutation")
