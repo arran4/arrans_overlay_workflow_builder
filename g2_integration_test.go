@@ -1516,8 +1516,9 @@ KEYWORDS="~amd64"
 		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "Manifest"), []byte("DIST simple-1.0.tar.gz 100 SHA512 a BLAKE2B b\n"), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "metadata.xml"), []byte(`<?xml version="1.0" encoding="UTF-8"?><pkgmetadata><maintainer type="person"><email>m@e.c</email></maintainer></pkgmetadata>`), 0644))
 
-		// Execute g2 cache generate with master-repo supplied
-		cacheCmd := exec.Command("g2", "cache", "generate", "-repo", overlayDir, fmt.Sprintf("-master-repo=%s", g2MastersEnv), "app-misc/simple-app")
+		// Discover the configured master repositories using the same flags as generated workflows.
+		t.Setenv("G2_MASTER_REPOS", g2MastersEnv)
+		cacheCmd := exec.Command("g2", "cache", "generate", "--discover-masters", "--skip-on-unavailable-metadata", "-repo", overlayDir, "app-misc/simple-app")
 		out, err := cacheCmd.CombinedOutput()
 		require.NoError(t, err, "cache generate must succeed for static eclass: %s", string(out))
 
@@ -1560,7 +1561,8 @@ KEYWORDS="~amd64"
 		require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0755))
 		oldCache := []byte("DESCRIPTION=previous cache\n_md5_=previous\n")
 		require.NoError(t, os.WriteFile(cachePath, oldCache, 0644))
-		skipCmd := exec.Command("g2", "cache", "generate", "--skip-on-unavailable-metadata", "-repo", overlayDir, fmt.Sprintf("-master-repo=%s", g2MastersEnv), "app-misc/real-xdg-app")
+		t.Setenv("G2_MASTER_REPOS", g2MastersEnv)
+		skipCmd := exec.Command("g2", "cache", "generate", "--discover-masters", "--skip-on-unavailable-metadata", "-repo", overlayDir, "app-misc/real-xdg-app")
 		skipOut, err := skipCmd.CombinedOutput()
 		require.NoError(t, err, "%s", skipOut)
 		require.Contains(t, string(skipOut), "Cache preserved:")
