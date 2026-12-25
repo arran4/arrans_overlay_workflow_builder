@@ -47,6 +47,7 @@ concurrency:
 
 jobs:
   check-and-create-ebuild:
+    if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -327,45 +328,17 @@ jobs:
               fi
             done
           }
-          dedup_err=$(mktemp)
-          if g2 ebuild deduplicate "${ebuild_dir}" 2>"${dedup_err}"; then
-            :
+          # G2 defers uncertain source cleanup without mutating the package.
+          # Retain the snapshot until both deduplication and Manifest verification succeed.
+          if g2 ebuild deduplicate "${ebuild_dir}" &&
+             g2 manifest verify "${ebuild_dir}"; then
+            rm -rf "${backup_dir}"
           else
-            dedup_rc=$?
-            cat "${dedup_err}" >&2
+            rc=$?
             restore_dedup_snapshot
-            rm -rf "${backup_dir}" "${dedup_err}"
-            exit "${dedup_rc}"
+            rm -rf "${backup_dir}"
+            exit "${rc}"
           fi
-          cat "${dedup_err}" >&2
-          skipped_cleanup=0
-          if grep -q "skipped cleanup: directory contains uncertain ebuilds" "${dedup_err}"; then
-            skipped_cleanup=1
-          fi
-          rm -f "${dedup_err}"
-          pre_ebuild_count=$(find "${backup_dir}/ebuild" -maxdepth 1 -name "*.ebuild" | wc -l)
-          post_ebuild_count=$(find "${ebuild_dir}" -maxdepth 1 -name "*.ebuild" | wc -l)
-          manifest_verify_err=$(mktemp)
-          if g2 manifest verify "${ebuild_dir}" 2>"${manifest_verify_err}"; then
-            :
-          else
-            verify_rc=$?
-            cat "${manifest_verify_err}" >&2
-            restore_dedup_snapshot
-            rm -rf "${backup_dir}" "${manifest_verify_err}"
-            exit "${verify_rc}"
-          fi
-          has_extra_dist=0
-          if grep -q "EXTRA in manifest:" "${manifest_verify_err}"; then
-            has_extra_dist=1
-          fi
-          cat "${manifest_verify_err}" >&2
-          rm -f "${manifest_verify_err}"
-          if [ "$has_extra_dist" -eq 1 ] && { [ "$skipped_cleanup" -eq 1 ] || [ "$pre_ebuild_count" -gt "$post_ebuild_count" ]; }; then
-            restore_dedup_snapshot
-            echo "::notice title=Deduplication deferred::Manifest cleanup was skipped because directory contains uncertain ebuilds; retaining older ebuilds to maintain Manifest consistency."
-          fi
-          rm -rf "${backup_dir}"
 
       - name: Generate md5-cache
         if: steps.process_releases.outputs.generated_tag
@@ -423,33 +396,7 @@ jobs:
             master_arg=$(IFS=","; echo "${resolved_masters[*]}")
             master_flags+=("-master-repo=${master_arg}")
           fi
-          if [ "${#master_flags[@]}" -gt 0 ]; then
-            g2_cache_cmd=(g2 cache generate "${master_flags[@]}" "${{ env.ecn }}/${{ env.epn }}")
-          else
-            g2_cache_cmd=(g2 cache generate "${{ env.ecn }}/${{ env.epn }}")
-          fi
-          cache_err_file=$(mktemp)
-          if "${g2_cache_cmd[@]}" 2>"$cache_err_file"; then
-            cat "$cache_err_file" >&2
-            rm -f "$cache_err_file"
-          else
-            gen_rc=$?
-            cat "$cache_err_file" >&2
-            if grep -q "unavailable masters permitted by CI policy" "$cache_err_file"; then
-              rm -f "$cache_err_file"
-              rm -f "metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-"* 2>/dev/null || true
-              rmdir "metadata/md5-cache/${{ env.ecn }}" 2>/dev/null || true
-              echo "::notice title=md5-cache skipped::Authoritative md5-cache generation requires unavailable master repository context; skipping cache generation per CI policy."
-            elif grep -q "canonical cache metadata requires Portage evaluation" "$cache_err_file" && ! command -v portageq >/dev/null 2>&1; then
-              rm -f "$cache_err_file"
-              rm -f "metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-"* 2>/dev/null || true
-              rmdir "metadata/md5-cache/${{ env.ecn }}" 2>/dev/null || true
-              echo "::notice title=md5-cache skipped::Inherited eclasses require Portage evaluation which is unavailable on runner; skipping cache generation per CI policy."
-            else
-              rm -f "$cache_err_file"
-              exit "$gen_rc"
-            fi
-          fi
+          g2 cache generate --skip-on-unavailable-metadata "${master_flags[@]}" "${{ env.ecn }}/${{ env.epn }}"
 
       - name: Lint output
         if: steps.process_releases.outputs.generated_tag
@@ -473,12 +420,15 @@ jobs:
           # Associate cache entries with actual current or deleted package recipes.
           recipes=$(git ls-files --cached --others --exclude-standard -- "${ebuild_dir}")
           owned=("${ebuild_dir}")
+          scope=("${ebuild_dir}")
           while IFS= read -r path; do
             if [ "${path%/*}" != "${ebuild_dir}" ]; then continue; fi
             case "${path}" in *.ebuild) ;; *) continue ;; esac
             pf=${path##*/}
             for root in metadata/md5-cache metadata/cache; do
               cache="${root}/${{ env.ecn }}/${pf%.ebuild}"
+              # Check concurrent additions even if this cache path is currently absent.
+              scope+=("${cache}")
               if [ -e "${cache}" ] || [ -L "${cache}" ]; then
                 owned+=("${cache}")
               elif git ls-files --error-unmatch -- "${cache}" >/dev/null 2>&1; then
@@ -512,7 +462,7 @@ jobs:
             if git merge-base --is-ancestor HEAD "${remote}"; then exit 0; fi
             if [ "${remote}" = "${base}" ] || [ "${attempt}" = 3 ] ||
                ! git merge-base --is-ancestor "${base}" "${remote}" ||
-               ! git diff --quiet "${base}" "${remote}" -- "${owned[@]}"; then
+               ! git diff --quiet "${base}" "${remote}" -- "${scope[@]}"; then
               echo "Publication failed or the package changed remotely; refusing to replay." >&2
               exit 1
             fi

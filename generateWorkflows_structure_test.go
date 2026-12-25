@@ -249,10 +249,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache", "cache output must be published consistently")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf",
 				"Generate md5-cache step must inspect declared masters in layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy",
-				"Generate md5-cache step must handle unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation",
-				"Generate md5-cache step must handle Portage evaluation requirement")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 
 		t.Run(tc.name+"/EnabledViaConfigFeature", func(t *testing.T) {
@@ -304,8 +303,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.NotContains(t, lintAction, "PG0802")
 			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 
 		t.Run(tc.name+"/EnabledViaGlobalOption", func(t *testing.T) {
@@ -357,8 +357,9 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.NotContains(t, lintAction, "PG0802")
 			require.Contains(t, commitRun, "metadata/md5-cache metadata/cache")
 			require.Contains(t, cacheRun, "masters_line=$(grep -E '^[ \\t]*masters[ \\t]*=' metadata/layout.conf")
-			require.Contains(t, cacheRun, "unavailable masters permitted by CI policy")
-			require.Contains(t, cacheRun, "canonical cache metadata requires Portage evaluation")
+			require.Contains(t, cacheRun, "g2 cache generate --skip-on-unavailable-metadata")
+			require.NotContains(t, cacheRun, "cache_err_file")
+			require.NotContains(t, cacheRun, "rm -f \"metadata/md5-cache/")
 		})
 	}
 }
@@ -493,11 +494,10 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 			require.Contains(t, dedupRun, "backup_dir=$(mktemp -d)", "must snapshot ebuild_dir to backup_dir")
 			require.Contains(t, dedupRun, "metadata/md5-cache", "must include metadata/md5-cache in rollback snapshot")
 			require.Contains(t, dedupRun, "g2 ebuild deduplicate \"${ebuild_dir}\"", "must run g2 ebuild deduplicate")
-			require.Contains(t, dedupRun, "skipped cleanup: directory contains uncertain ebuilds", "must detect uncertain ebuilds cleanup skip")
+			require.NotContains(t, dedupRun, "skipped cleanup: directory contains uncertain ebuilds", "must not infer native deferral by scraping historical diagnostic text")
 			require.Contains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\"", "must verify manifest after deduplication")
-			require.NotContains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\" 2>\"${manifest_verify_err}\" || true", "must not swallow manifest verify failures")
-			require.Contains(t, dedupRun, "EXTRA in manifest:", "must detect extra manifest entries")
-			require.Contains(t, dedupRun, "retaining older ebuilds to maintain Manifest consistency", "must log notice when deduplication is deferred")
+			require.NotContains(t, dedupRun, "g2 manifest verify \"${ebuild_dir}\" || true", "must not swallow manifest verify failures")
+			require.NotContains(t, dedupRun, "EXTRA in manifest:", "must rely on native deduplication policy, not post-hoc diagnostic parsing")
 			require.Contains(t, dedupRun, "restore_dedup_snapshot", "must restore full snapshot on fallback or error")
 		})
 	}

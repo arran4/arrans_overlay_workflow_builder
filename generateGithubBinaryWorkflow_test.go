@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"log"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arran4/g2"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGenerateGithubBinaryTemplateData_GetMustHaveUseFlags_and_GetMustHaveUseFlags(t *testing.T) {
@@ -488,4 +490,89 @@ ManualPage arm64=>tool_${VERSION}_linux_arm64.tar.gz > tool.1 > tool.1
 			}
 		}
 	})
+}
+
+// Render the existing multi-architecture example rather than relying on a stale
+// checked-in workflow to enforce the command budget and asset count.
+func TestLargeGithubBinaryReleaseCommand(t *testing.T) {
+	contents, err := os.ReadFile("examples/example.config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs, err := ParseInputConfigReader(bytes.NewReader(contents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, err := ParseWorkflowTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var large *InputConfig
+	for _, cfg := range configs {
+		if cfg.Type == "Github Binary Release" && cfg.EbuildName == "chezmoi-bin.ebuild" {
+			large = cfg
+			break
+		}
+	}
+	if large == nil {
+		t.Fatal("missing multi-architecture binary example")
+	}
+	for _, tt := range []struct {
+		name, customURL string
+		checkSize       bool
+	}{
+		{name: "normal"}, {name: "asset size check", checkSize: true}, {name: "custom download", customURL: "https://example.org/releases/"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := *large
+			cfg.CustomDownloadUrl = tt.customURL
+			if tt.checkSize {
+				cfg.Workarounds = make(map[string]string, len(large.Workarounds)+1)
+				for k, v := range large.Workarounds {
+					cfg.Workarounds[k] = v
+				}
+				cfg.Workarounds["Check Asset Size"] = ""
+			}
+			_, output, err := cfg.RenderGithubWorkflow("examples/example.config", time.Date(2026, time.July, 12, 0, 0, 0, 0, time.UTC), templates, "unused", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow struct {
+				Jobs map[string]struct{ Steps []struct{ Name, Run string } }
+			}
+			if err := yaml.Unmarshal(output, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			var script string
+			for _, job := range workflow.Jobs {
+				for _, step := range job.Steps {
+					if step.Name == "Process each release" {
+						script = step.Run
+					}
+				}
+			}
+			if script == "" {
+				t.Fatal("missing release command")
+			}
+			if got := strings.Count(script, "g2 manifest upsert-from-url"); got != 11 {
+				t.Fatalf("expected 11 assets, got %d", got)
+			}
+			if tt.customURL != "" {
+				if strings.Contains(script, "release_base=") || strings.Contains(script, "${release_base}/") {
+					t.Fatal("custom URL should retain its existing behavior")
+				}
+				return
+			}
+			if !strings.Contains(script, `release_base="https://github.com/`) {
+				t.Fatal("release URL base missing")
+			}
+			references := strings.Count(script, "${release_base}/")
+			if references < 22 || (!tt.checkSize && references != 22) {
+				t.Fatalf("unexpected release URL references: %d", references)
+			}
+			if !tt.checkSize && len(script)+strings.Count(script, "\n") >= 20000 {
+				t.Fatalf("release command over CRLF safety margin: %d", len(script)+strings.Count(script, "\n"))
+			}
+		})
+	}
 }

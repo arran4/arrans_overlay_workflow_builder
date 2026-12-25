@@ -10,12 +10,15 @@
           # Associate cache entries with actual current or deleted package recipes.
           recipes=$(git ls-files --cached --others --exclude-standard -- "${ebuild_dir}")
           owned=("${ebuild_dir}")
+          scope=("${ebuild_dir}")
           while IFS= read -r path; do
             if [ "${path%/*}" != "${ebuild_dir}" ]; then continue; fi
             case "${path}" in *.ebuild) ;; *) continue ;; esac
             pf=${path##*/}
             for root in metadata/md5-cache metadata/cache; do
               cache="${root}/${{ env.ecn }}/${pf%.ebuild}"
+              # Check concurrent additions even if this cache path is currently absent.
+              scope+=("${cache}")
               if [ -e "${cache}" ] || [ -L "${cache}" ]; then
                 owned+=("${cache}")
               elif git ls-files --error-unmatch -- "${cache}" >/dev/null 2>&1; then
@@ -50,7 +53,7 @@
             if git merge-base --is-ancestor HEAD "${remote}"; then exit 0; fi
             if [ "${remote}" = "${base}" ] || [ "${attempt}" = 3 ] ||
                ! git merge-base --is-ancestor "${base}" "${remote}" ||
-               ! git diff --quiet "${base}" "${remote}" -- "${owned[@]}"; then
+               ! git diff --quiet "${base}" "${remote}" -- "${scope[@]}"; then
               echo "Publication failed or the package changed remotely; refusing to replay." >&2
               exit 1
             fi

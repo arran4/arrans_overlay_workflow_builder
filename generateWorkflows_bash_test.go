@@ -181,7 +181,7 @@ func TestPackagePublication(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
 		require.NoError(t, os.WriteFile(path, []byte(value), 0644))
 	}
-	for _, scenario := range []string{"owned deletion", "up-to-date", "pre-staged outside", "unstaged outside", "retained cache deletion", "remote independent", "remote owned", "rejected push"} {
+	for _, scenario := range []string{"owned deletion", "up-to-date", "pre-staged outside", "unstaged outside", "retained cache deletion", "remote independent", "remote owned", "remote cache addition", "rejected push"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			bare := filepath.Join(root, "remote.git")
@@ -217,10 +217,12 @@ func TestPackagePublication(t *testing.T) {
 				run(t, work, "add", "outside")
 			case "unstaged outside":
 				put(t, work, "outside", "outside mutation")
-			case "remote independent", "remote owned":
+			case "remote independent", "remote owned", "remote cache addition":
 				path := "outside"
 				if scenario == "remote owned" {
 					path = recipe
+				} else if scenario == "remote cache addition" {
+					path = "metadata/cache/app-admin/test-bin-1.0"
 				}
 				put(t, competitor, path, "remote mutation")
 				run(t, competitor, "add", path)
@@ -240,7 +242,7 @@ func TestPackagePublication(t *testing.T) {
 				require.NoError(t, err, "%s", out)
 				require.Equal(t, "new recipe", run(t, bare, "show", "main:"+replacement))
 				require.Equal(t, "new cache", run(t, bare, "show", "main:metadata/md5-cache/app-admin/test-bin-2.0"))
-				require.NotContains(t, run(t, bare, "ls-tree", "-r", "--name-only", "main"), cache+"\n")
+				require.NotContains(t, strings.Split(run(t, bare, "ls-tree", "-r", "--name-only", "main"), "\n"), cache)
 				require.Equal(t, "sibling cache", run(t, bare, "show", "main:"+sibling))
 				if scenario == "remote independent" {
 					require.Equal(t, "remote mutation", run(t, bare, "show", "main:outside"))
