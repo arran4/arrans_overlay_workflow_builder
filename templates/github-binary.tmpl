@@ -126,11 +126,17 @@ jobs:
                 continue
             fi
 [[- $useReleaseBase := and (gt (len .ExternalResources) 8) (not .CustomDownloadUrl) ]]
+[[- $nativeInstall := not (or .WorkaroundCheckAssetSize .CustomDownloadUrl .CustomBuildSteps .FeatureGenerateOverlay) ]]
 [[- if $useReleaseBase ]]
             # Reuse the release URL for high-variant packages to keep the Actions run command bounded.
             release_base="https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}"
 [[- end ]]
+[[- if $nativeInstall ]]
+            candidate_dir=$(mktemp -d "${RUNNER_TEMP}/g2-candidate.XXXXXX")
+            tmp_ebuild_file="$candidate_dir/${{ env.epn }}-${version}.ebuild"
+[[- else ]]
             tmp_ebuild_file="${ebuild_dir}/${{ env.epn }}-${version}.ebuild.tmp"
+[[- end ]]
 
               # shellcheck disable=SC2016
               {
@@ -308,6 +314,20 @@ jobs:
 [[- end ]]
               } > "$tmp_ebuild_file"
 
+[[- if $nativeInstall ]]
+              if ! install_result=$(g2 ebuild install --from "$tmp_ebuild_file" --to . --atom "${{ env.ecn }}/${{ env.epn }}" --mode apply --cache-mode none --format json); then
+                  rm -rf -- "$candidate_dir"
+                  echo "$install_result"
+                  # A partial write or unstructured failure is not safe to publish.
+                  jq -e 'type == "object" and (.apply_report.dirty != true)' <<< "$install_result" >/dev/null || exit 1
+                  continue
+              fi
+              rm -rf -- "$candidate_dir"
+              action=$(jq -er '.action | select(. == "create" or . == "revision" or . == "unchanged")' <<< "$install_result")
+              if [ "$action" = unchanged ]; then
+                  continue
+              fi
+[[- else ]]
 [[- template "ebuild_revision_and_manifest" (dict "WorkaroundCheckAssetSize" $.WorkaroundCheckAssetSize "ExitOnMatch" false "ExternalResources" .ExternalResources "DownloadBaseUrl" "" "CustomDownloadUrl" $.CustomDownloadUrl "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "UseReleaseBase" $useReleaseBase ) ]]
 
               failed=0
@@ -317,6 +337,7 @@ jobs:
                   rm -f "$ebuild_file"
                   continue
               fi
+[[- end ]]
 [[ if .CustomBuildSteps ]]
               [[ .CustomBuildSteps ]]
 [[ end ]]

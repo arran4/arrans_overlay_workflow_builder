@@ -194,6 +194,10 @@ func TestRealG2_GithubBinary(t *testing.T) {
 	tarData386 := createTarGzFixture(t, []string{"mytool", "README.md", "LICENSE"})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "3.0.0") && strings.Contains(r.URL.Path, "386") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/gzip")
 		switch {
 		case strings.Contains(r.URL.Path, "amd64"):
@@ -352,6 +356,49 @@ Symlink mytool => mytool-alias
 	lintStr := string(lintOut)
 	require.NoError(t, err, "real g2 lint must pass cleanly without errors: %s", lintStr)
 	require.NotContains(t, lintStr, "[Error]")
+
+	// The actual generated release loop must preserve prior versions and their
+	// DIST ownership, skip an unchanged recipe, and never leave a partially
+	// downloaded Manifest behind when a new asset is unavailable.
+	runReleaseLoop := func(tags, description string) string {
+		t.Helper()
+		require.NoError(t, os.WriteFile(ghMock, []byte("#!/bin/sh\nprintf '%s\\n' "+tags+"\n"), 0755))
+		require.NoError(t, os.WriteFile(githubOutput, nil, 0644))
+		cmd := exec.Command("bash", "-c", "PATH="+binDir+":$PATH\nset -euo pipefail\n"+resolvedScript)
+		cmd.Dir = overlayDir
+		cmd.Env = append(os.Environ(), "RUNNER_TEMP="+overlayDir, "GITHUB_OUTPUT="+githubOutput, "GITHUB_ENV="+githubEnv)
+		for k, v := range stepEnv {
+			if k == "DESCRIPTION" {
+				cmd.Env = append(cmd.Env, "DESCRIPTION="+description)
+				continue
+			}
+			if s, ok := v.(string); ok {
+				cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, s))
+			}
+		}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "release loop: %s", out)
+		bytes, err := os.ReadFile(githubOutput)
+		require.NoError(t, err)
+		return string(bytes)
+	}
+	require.Equal(t, "generated_tag=v2.0.0_rc1\ngenerated_tag=v2.0.0\n", runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool"))
+	before, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	require.Equal(t, 9, strings.Count(string(before), "DIST "))
+	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0_rc1.ebuild"))
+	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0.ebuild"))
+	require.Empty(t, runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool"))
+	require.Equal(t, "generated_tag=v2.0.0\n", runReleaseLoop("v2.0.0", "Changed developer description"))
+	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0-r1.ebuild"))
+	after, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Empty(t, runReleaseLoop("v3.0.0", "Changed developer description"))
+	missing, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	require.Equal(t, before, missing)
+	require.NoFileExists(t, filepath.Join(pkgDir, "mytool-bin-3.0.0.ebuild"))
 }
 
 // TestRealG2_WebBinary tests ebuild generation and validation with real g2

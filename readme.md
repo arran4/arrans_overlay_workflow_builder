@@ -401,6 +401,23 @@ Metadata cache generation complies with PMS Chapter 14 and `g2` authoritative re
   * Genuine ebuild defects, Manifest mismatches, or missing dependencies still fail closed under
     `g2 lint -fail-severity error` and prevent publication.
 
+### Transactional GitHub binary candidates
+
+Normal GitHub binary release workflows for an existing overlay use the released
+G2 installer (v0.0.115 or newer). Each candidate is staged outside its package
+directory with the actual ebuild filename, then installed by
+`g2 ebuild install --mode apply`. G2 resolves the rendered `SRC_URI`, selects
+the revision, verifies the package and reconciles its Manifest together.
+An unchanged candidate emits no release tag; an unavailable artifact with a
+clean failure leaves the existing package intact. Unstructured failures or
+partial writes stop publication. Final package deduplication, native cache
+generation, lint and the existing prepared-checkout Git publication remain
+separate steps.
+
+Custom download/build commands, overlay initialization and the asset-size
+revision replacement workaround retain their existing paths until their
+distinct semantics can be migrated without changing behavior.
+
 ### Ebuild deduplication and Manifest consistency lifecycle
 
 Generated updater workflows include an `Ebuild deduplicate` step before `Generate md5-cache` and `Lint output`.
