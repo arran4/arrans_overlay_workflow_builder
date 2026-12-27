@@ -2569,7 +2569,12 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 	procOut1, err := cmd1.CombinedOutput()
 	require.NoError(t, err, "First process pass should generate ebuild: %s", string(procOut1))
 
-	// Second pass with same upstream tag triggers "Matches existing ebuild. Skipping."
+	firstOutput, err := os.ReadFile(githubOutput)
+	require.NoError(t, err)
+	require.Equal(t, "generated_tag=v1.0.0\n", string(firstOutput))
+	require.NoError(t, os.WriteFile(githubOutput, nil, 0644))
+
+	// Second pass with the same upstream tag must not emit a publication tag.
 	cmd2 := exec.Command("bash", "-c", "PATH="+binDir+":$PATH\nP=mytool-bin\nPV=1.0.0\nset -euo pipefail\n"+resolvedProcess)
 	cmd2.Dir = overlayDir
 	cmd2.Env = append(os.Environ(),
@@ -2586,7 +2591,9 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 	}
 	procOut2, err := cmd2.CombinedOutput()
 	require.NoError(t, err, "Second process pass should detect match: %s", string(procOut2))
-	require.Contains(t, string(procOut2), "Matches existing ebuild. Skipping.")
+	secondOutput, err := os.ReadFile(githubOutput)
+	require.NoError(t, err)
+	require.Empty(t, secondOutput)
 
 	// Deduplicate runs and keeps 1.0.0 intact
 	dedupStep := stepMap["Deduplicate ebuilds"]
