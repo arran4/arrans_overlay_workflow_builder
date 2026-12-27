@@ -554,9 +554,17 @@ func TestLargeGithubBinaryReleaseCommand(t *testing.T) {
 			if script == "" {
 				t.Fatal("missing release command")
 			}
-			if got := strings.Count(script, "g2 manifest upsert-from-url"); got != 11 {
-				t.Fatalf("expected 11 assets, got %d", got)
+			wantUpserts := 0
+			if tt.customURL != "" || tt.checkSize {
+				wantUpserts = 11
 			}
+			if got := strings.Count(script, "g2 manifest upsert-from-url"); got != wantUpserts {
+				t.Fatalf("expected %d explicit upserts, got %d", wantUpserts, got)
+			}
+			if wantUpserts == 0 && strings.Count(script, "g2 ebuild install") != 1 {
+				t.Fatal("expected one atomic installer")
+			}
+
 			if tt.customURL != "" {
 				if strings.Contains(script, "release_base=") || strings.Contains(script, "${release_base}/") {
 					t.Fatal("custom URL should retain its existing behavior")
@@ -567,7 +575,7 @@ func TestLargeGithubBinaryReleaseCommand(t *testing.T) {
 				t.Fatal("release URL base missing")
 			}
 			references := strings.Count(script, "${release_base}/")
-			if references < 22 || (!tt.checkSize && references != 22) {
+			if (tt.checkSize && references < 22) || (!tt.checkSize && references != 11) {
 				t.Fatalf("unexpected release URL references: %d", references)
 			}
 			if !tt.checkSize && len(script)+strings.Count(script, "\n") >= 20000 {

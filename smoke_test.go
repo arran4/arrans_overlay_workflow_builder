@@ -42,6 +42,22 @@ func resolveGithubEnv(script string) string {
 
 func mockCommand(t *testing.T, binDir string, name string, content string) {
 	path := filepath.Join(binDir, name)
+	// Physical-output tests stub only the native transport boundary: copy
+	// the exact generated candidate, without recreating G2 revision/Manifest logic.
+	// Real executable tests cover that logic separately.
+	if name == "g2" {
+		first, rest, _ := strings.Cut(content, "\n")
+		content = first + `
+if [[ "$1" == "ebuild" && "$2" == "install" ]]; then
+    shift 2
+    [[ "$1" == --from && "$3" == --to && "$4" == . && "$5" == --atom && "$7" == --mode && "$8" == apply && "$9" == --cache-mode && "${10}" == none && "${11}" == --format && "${12}" == json ]] || exit 1
+    cp -- "$2" "$6/${2##*/}" || exit 1
+    if [[ -n "${RUNNER_TEMP:-}" ]]; then printf '%s\n' "$6/${2##*/}" >> "$RUNNER_TEMP/g2_install_log.txt"; fi
+    printf '{"action":"create"}\n'
+    exit 0
+fi
+` + rest
+	}
 	require.NoError(t, os.WriteFile(path, []byte(content), 0755))
 }
 
@@ -251,49 +267,11 @@ Symlink test=>/usr/bin/test
 					expectedFull := expectedAmd64 + "  " + expectedArm64 + "  "
 					require.Equal(t, expectedFull, evaluatedSRC_URI, "Evaluated SRC_URI does not perfectly match expected logical value")
 
-					g2LogPath := filepath.Join(tempDir, "g2_manifest_log.txt")
+					g2LogPath := filepath.Join(tempDir, "g2_install_log.txt")
 					logData, err := os.ReadFile(g2LogPath)
-					require.NoError(t, err, "g2 manifest log must exist")
+					require.NoError(t, err)
+					require.Equal(t, "app-admin/test-bin/test-bin-1.0.0.ebuild\n", string(logData))
 
-					logLines := strings.Split(strings.TrimSpace(string(logData)), "\n")
-
-					// Filter out empty lines to get accurate count
-					var validLines []string
-					for _, line := range logLines {
-						if strings.TrimSpace(line) != "" {
-							validLines = append(validLines, line)
-						}
-					}
-
-					if len(validLines) != 2 {
-						t.Errorf("Expected exactly 2 g2 manifest calls, got %d. Log:\n%s", len(validLines), string(logData))
-					}
-
-					expectedAmd64Call := "manifest upsert-from-url https://github.com/test/test/releases/download/v1.0.0/test-v1.0.0-linux-amd64-very-long-asset-name test-bin-1.0.0-test-v1.0.0-linux-amd64-very-long-asset-name ./app-admin/test-bin/Manifest"
-
-					foundAmd64 := false
-					for _, line := range logLines {
-						if strings.TrimSpace(line) == expectedAmd64Call {
-							foundAmd64 = true
-							break
-						}
-					}
-					if !foundAmd64 {
-						t.Errorf("Expected g2 manifest upsert exact call for amd64: %q\nGot log:\n%s", expectedAmd64Call, string(logData))
-					}
-
-					expectedArm64Call := "manifest upsert-from-url https://github.com/test/test/releases/download/v1.0.0/test-v1.0.0-linux-arm64-very-long-asset-name test-bin-1.0.0-test-v1.0.0-linux-arm64-very-long-asset-name ./app-admin/test-bin/Manifest"
-
-					foundArm64 := false
-					for _, line := range logLines {
-						if strings.TrimSpace(line) == expectedArm64Call {
-							foundArm64 = true
-							break
-						}
-					}
-					if !foundArm64 {
-						t.Errorf("Expected g2 manifest upsert exact call for arm64: %q\nGot log:\n%s", expectedArm64Call, string(logData))
-					}
 				}
 
 				// Assert output file is generated correctly
