@@ -141,6 +141,15 @@ Look in the `output/` directory for the generated file(s) these should be copied
 directory after being modified. Remember to add: `Category` with the appropriate Gentoo ebuild [category](https://packages.gentoo.org/categories).
 
 
+## Package publication
+
+Generated update workflows publish each package and its cache entries together
+using G2 v0.0.116 or later. Native Git is the default. Optionally select Go Git
+or enable retries for independent concurrent updates in the package configuration.
+
+See [Package publication](doc/package-publication.md) for the directives,
+credentials and conflict behaviour.
+
 ## Configuration Variables
 
 When defining URLs or filenames in directives like `Binary`, `Custom Download URL`, or `DownloadBaseUrl`, you can use the following variables, which the generator will automatically replace with appropriate bash variables during workflow generation:
