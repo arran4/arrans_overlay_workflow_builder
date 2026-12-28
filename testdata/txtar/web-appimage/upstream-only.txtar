@@ -280,6 +280,7 @@ jobs:
                     *" https://"*|*" http://"*|*" ftp://"*) echo 'RESTRICT="strip mirror"' ;;
                     *) echo 'RESTRICT="strip"' ;;
                 esac
+
               echo ''
               echo 'inherit xdg-utils'
               echo ''
