@@ -900,6 +900,13 @@ func CreateSanitizeAndAppendInputConfig(parsedFields map[string][]string, parsed
 		return nil, fmt.Errorf("on Features: %v: %w", parsedFields["Feature"], err)
 	}
 
+	if _, err := currentConfig.PublicationGitBackend(); err != nil {
+		return nil, err
+	}
+	if _, err := currentConfig.PublicationRetryNonoverlap(); err != nil {
+		return nil, err
+	}
+
 	currentConfig.Workarounds, err = parseOptionalMapType1(parsedFields["Workaround"])
 	if err != nil {
 		return nil, fmt.Errorf("on Workarounds: %v: %w", parsedFields["Workaround"], err)
@@ -1376,6 +1383,32 @@ func (ic *InputConfig) WorkaroundGentooVersionRegularExpression() string {
 		return ""
 	}
 	return ic.Workarounds["Gentoo Version Regular Expression"]
+}
+
+// PublicationGitBackend selects G2's transport without duplicating its scope guard.
+func (ic *InputConfig) PublicationGitBackend() (string, error) {
+	v, ok := ic.Features["Publication Git Backend"]
+	if !ok {
+		return "git", nil
+	}
+	switch v {
+	case "git", "go-git":
+		return v, nil
+	default:
+		return "", fmt.Errorf("Feature Publication Git Backend must be git or go-git (got %q)", v)
+	}
+}
+
+// PublicationRetryNonoverlap is opt-in: default publication is strict.
+func (ic *InputConfig) PublicationRetryNonoverlap() (bool, error) {
+	v, ok := ic.Features["Publication Retry Nonoverlap"]
+	if !ok || v == "false" {
+		return false, nil
+	}
+	if v == "" || v == "true" {
+		return true, nil
+	}
+	return false, fmt.Errorf("Feature Publication Retry Nonoverlap must be true or false (got %q)", v)
 }
 
 func (ic *InputConfig) FeatureGenerateMd5Cache() bool {

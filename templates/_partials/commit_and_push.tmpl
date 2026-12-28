@@ -1,0 +1,40 @@
+[[ define "package_publication_setup" ]]      - name: Set up Git
+        id: publication_base
+        run: |
+          set -euo pipefail
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          base=$(git rev-parse HEAD)
+          branch=$(git symbolic-ref --short HEAD)
+          printf 'base=%s\nbranch=%s\n' "$base" "$branch" >> "$GITHUB_OUTPUT"
+[[- end ]]
+[[ define "commit_and_push" ]]      - name: Commit and push changes
+        [[- if eq .Type "Web AppImage" ]]
+        if: steps.find_appimage.outputs.version
+        [[- else ]]
+        if: steps.process_releases.outputs.generated_tag
+        [[- end ]]
+        env:
+          G2_PUBLICATION_BASE: ${{ steps.publication_base.outputs.base }}
+          G2_PUBLICATION_BRANCH: ${{ steps.publication_base.outputs.branch }}
+          [[- if eq .Type "Web AppImage" ]]
+          G2_PUBLICATION_RELEASE: ${{ steps.find_appimage.outputs.version }}
+          [[- else ]]
+          G2_PUBLICATION_RELEASE: ${{ steps.process_releases.outputs.generated_tag }}
+          [[- end ]]
+          [[- if eq .PublicationGitBackend "go-git" ]]
+          G2_PUBLICATION_TOKEN: ${{ github.token }}
+          [[- end ]]
+        run: |
+          set -euo pipefail
+          g2 package publish --repo . --atom "${{ env.ecn }}/${{ env.epn }}" \
+            --expected-base "$G2_PUBLICATION_BASE" --branch "$G2_PUBLICATION_BRANCH" \
+            --remote origin --mode push --git-backend [[ .PublicationGitBackend ]] \
+            [[- if eq .PublicationGitBackend "go-git" ]]
+            --to-token-env G2_PUBLICATION_TOKEN --to-token-user x-access-token \
+            [[- end ]]
+            [[- if .PublicationRetryNonoverlap ]]
+            --retry-nonoverlap \
+            [[- end ]]
+            --message "Add ebuilds for ${{ env.epn }} release $G2_PUBLICATION_RELEASE"
+[[- end ]]

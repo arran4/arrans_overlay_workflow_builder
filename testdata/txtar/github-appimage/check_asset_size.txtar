@@ -63,9 +63,14 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Git
+        id: publication_base
         run: |
+          set -euo pipefail
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          base=$(git rev-parse HEAD)
+          branch=$(git symbolic-ref --short HEAD)
+          printf 'base=%s\nbranch=%s\n' "$base" "$branch" >> "$GITHUB_OUTPUT"
 
       - name: Install g2
         uses: arran4/g2-action@v1.2
@@ -421,11 +426,14 @@ jobs:
           action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
 
       - name: Commit and push changes
-        run: |
-          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
-          git add "./${ebuild_dir}"
-          if git commit -m "Add ebuilds for new ${{ env.epn }} releases tag ${generated_tag}"; then
-            git pull --rebase &&
-            git push
-          fi || true
         if: steps.process_releases.outputs.generated_tag
+        env:
+          G2_PUBLICATION_BASE: ${{ steps.publication_base.outputs.base }}
+          G2_PUBLICATION_BRANCH: ${{ steps.publication_base.outputs.branch }}
+          G2_PUBLICATION_RELEASE: ${{ steps.process_releases.outputs.generated_tag }}
+        run: |
+          set -euo pipefail
+          g2 package publish --repo . --atom "${{ env.ecn }}/${{ env.epn }}" \
+            --expected-base "$G2_PUBLICATION_BASE" --branch "$G2_PUBLICATION_BRANCH" \
+            --remote origin --mode push --git-backend git \
+            --message "Add ebuilds for ${{ env.epn }} release $G2_PUBLICATION_RELEASE"

@@ -48,10 +48,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up Git
-        run: |
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+[[ template "package_publication_setup" . ]]
 
       - name: Install g2
         uses: arran4/g2-action@v1.2
@@ -329,18 +326,7 @@ jobs:
           mode: 'run'
           action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
 
-      - name: Commit and push changes
-        run: |
-          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
-          git add "./${ebuild_dir}"
-          [[ if .FeatureGenerateMd5Cache ]]
-          git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true
-          [[ end ]]
-          if git commit -m "Add ebuilds for new ${{ env.epn }} releases tag ${generated_tag}"; then
-            git pull --rebase &&
-            git push
-          fi || true
-        if: steps.process_releases.outputs.generated_tag
+[[ template "commit_and_push" . ]]
 [[ if .CustomJobSteps ]]
 [[ indent "      " .CustomJobSteps ]]
 [[ end ]]

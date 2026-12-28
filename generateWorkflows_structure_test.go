@@ -246,7 +246,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802", "PG0802 must never be conditionally suppressed")
-			require.NotContains(t, commitRun, "metadata/md5-cache", "disabled GenerateMd5Cache must not stage md5-cache")
+			require.NotContains(t, commitRun, "metadata/md5-cache", "publication must not derive cache scope from shell globs")
 			require.NotContains(t, cacheRun, "declared_masters")
 			require.Contains(t, cacheRun, "g2 cache generate --discover-masters --skip-on-unavailable-metadata")
 			require.NotContains(t, cacheRun, "cache_err_file")
@@ -300,8 +300,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802")
-			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
-				"enabled GenerateMd5Cache via config must stage md5-cache")
+			require.Contains(t, commitRun, "g2 package publish --repo .", "publication delegates actual cache scope to G2")
 			require.NotContains(t, cacheRun, "declared_masters")
 			require.Contains(t, cacheRun, "g2 cache generate --discover-masters --skip-on-unavailable-metadata")
 			require.NotContains(t, cacheRun, "cache_err_file")
@@ -355,8 +354,7 @@ Binary amd64=>test-${VERSION}-x86_64.AppImage > test.AppImage
 
 			require.Equal(t, "lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}", lintAction)
 			require.NotContains(t, lintAction, "PG0802")
-			require.Contains(t, commitRun, "git add metadata/md5-cache/${{ env.ecn }}/${{ env.epn }}-* || true",
-				"enabled GenerateMd5Cache via option must stage md5-cache")
+			require.Contains(t, commitRun, "g2 package publish --repo .", "publication delegates actual cache scope to G2")
 			require.NotContains(t, cacheRun, "declared_masters")
 			require.Contains(t, cacheRun, "g2 cache generate --discover-masters --skip-on-unavailable-metadata")
 			require.NotContains(t, cacheRun, "cache_err_file")

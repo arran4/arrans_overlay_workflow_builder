@@ -48,6 +48,13 @@ func mockCommand(t *testing.T, binDir string, name string, content string) {
 	if name == "g2" {
 		first, rest, _ := strings.Cut(content, "\n")
 		content = first + `
+if [[ "$1" == "package" && "$2" == "publish" ]]; then
+    shift 2
+    [[ "$1" == --repo && "$2" == . && "$3" == --atom && "$5" == --expected-base && "$6" == 0123456789012345678901234567890123456789 && "$7" == --branch && "$8" == main && "$9" == --remote && "${10}" == origin && "${11}" == --mode && "${12}" == push && "${13}" == --git-backend && "${14}" == git && "${15}" == --message ]] || exit 1
+    printf 'publication transport fixture
+'
+    exit 0
+fi
 if [[ "$1" == "ebuild" && "$2" == "install" ]]; then
     shift 2
     [[ "$1" == --from && "$3" == --to && "$4" == . && "$5" == --atom && "$7" == --mode && "$8" == apply && "$9" == --cache-mode && "${10}" == none && "${11}" == --format && "${12}" == json ]] || exit 1
@@ -112,7 +119,13 @@ fi
 `)
 
 	mockCommand(t, binDir, "git", `#!/bin/bash
-echo "git called with: $@"
+if [[ "$1" == rev-parse && "$2" == HEAD ]]; then
+    echo 0123456789012345678901234567890123456789
+elif [[ "$1" == symbolic-ref && "$2" == --short && "$3" == HEAD ]]; then
+    echo main
+else
+    echo "git called with: $@"
+fi
 `)
 
 	mockCommand(t, binDir, "wget", `#!/bin/bash
@@ -171,7 +184,7 @@ Symlink test=>/usr/bin/test
 				resolvedScript := resolveGithubEnv(runScript)
 
 				if step["name"] == "Commit and push changes" {
-					resolvedScript = "generated_tag=v1.0.0\n" + resolvedScript
+					resolvedScript = "G2_PUBLICATION_BASE=0123456789012345678901234567890123456789\nG2_PUBLICATION_BRANCH=main\nG2_PUBLICATION_RELEASE=v1.0.0\n" + resolvedScript
 				}
 
 				// For the multi-architecture case, verify variables
@@ -512,7 +525,7 @@ Symlink test=>/usr/bin/test
 
 				// Make sure we have the pipeline partials available
 				if step["name"] == "Commit and push changes" {
-					resolvedScript = "generated_tag=2.0.0\n" + resolvedScript
+					resolvedScript = "G2_PUBLICATION_BASE=0123456789012345678901234567890123456789\nG2_PUBLICATION_BRANCH=main\nG2_PUBLICATION_RELEASE=2.0.0\n" + resolvedScript
 				}
 				err := os.MkdirAll(filepath.Join(tempDir, "templates", "_partials"), 0755)
 				require.NoError(t, err)
