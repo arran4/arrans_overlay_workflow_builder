@@ -134,6 +134,9 @@ jobs:
                 emit_metadata_field "HOMEPAGE" "$HOMEPAGE"
                 src_uri_val="https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/archive/refs/tags/${tag}.tar.gz -> \${P}.tar.gz"
                 emit_metadata_field "SRC_URI" "$src_uri_val"
+[[- if .UpstreamOnly ]]
+[[- template "fetch_policy" (dict "Strip" false) ]]
+[[- end ]]
                 echo ""
                 emit_metadata_field "LICENSE" "$LICENSE"
                 echo "SLOT=\"0\""

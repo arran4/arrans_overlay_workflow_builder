@@ -137,13 +137,18 @@ jobs:
                 rdepend_val="sys-fs/fuse:0[[range $i, $dep := .Dependencies]][[if eq $dep "sys-fs/fuse:0"]][[else]] [[$dep]][[end]][[end]]"
                 emit_metadata_field "RDEPEND" "$rdepend_val"
                 echo 'S="${WORKDIR}"'
+[[- if not .UpstreamOnly ]]
                 echo 'RESTRICT="strip"'
+[[- end ]]
 [[- if .HasDesktopFile ]]
                 echo ''
                 echo "inherit xdg-utils"
 [[ end ]]
                 echo ''
 [[- template "src_uri" (dict "ExternalResources" .ExternalResources "IsAppImage" true "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" ) ]]
+[[- if .UpstreamOnly ]]
+[[- template "fetch_policy" (dict "Strip" true) ]]
+[[- end ]]
                 echo ''
                 [[- if $.NeedsSrcUnpack ]]
                 echo 'src_unpack() {'

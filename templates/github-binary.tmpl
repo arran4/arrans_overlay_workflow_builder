@@ -145,6 +145,9 @@ jobs:
                 emit_metadata_field "DESCRIPTION" "$DESCRIPTION"
                 emit_metadata_field "HOMEPAGE" "$HOMEPAGE"
 [[- template "src_uri" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" "UseReleaseBase" $useReleaseBase ) ]]
+[[- if .UpstreamOnly ]]
+[[- template "fetch_policy" (dict "Strip" false) ]]
+[[- end ]]
                 emit_metadata_field "LICENSE" "$LICENSE"
                 echo 'SLOT="0"'
                 emit_metadata_field "KEYWORDS" "$KEYWORDS"

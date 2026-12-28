@@ -1,0 +1,393 @@
+Complete workflow with the per-package upstream-only artifact fetch policy.
+
+-- input.config --
+Type Web AppImage
+DownloadPageUrl https://downloads.example.com/example/
+Category net-im
+EbuildName example-appimage
+Description Example self-contained desktop client
+Homepage https://www.example.com/
+License MIT
+MaintainerEmail maintainer@example.com
+MaintainerName Example Maintainer
+Feature Upstream Only
+ProgramName example
+DesktopFile example.desktop
+Icons hicolor-apps
+Dependencies sys-libs/glibc sys-libs/zlib
+Binary amd64=>example-${VERSION}-x86_64.AppImage > example.AppImage
+
+-- expected.yaml --
+# Generated using: https://github.com/arran4/arrans_overlay_workflow_builder 1.0.0 Web AppImage test.config 2026-07-12 00:00:00 +0000 UTC
+
+name: net-im/example-appimage update
+
+permissions:
+  contents: write
+
+on:
+  schedule:
+    - cron: '24 2 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/net-im-example-appimage-update.yaml'
+
+env:
+  ecn: net-im
+  epn: example-appimage
+  description: "Example self-contained desktop client"
+  homepage: "https://www.example.com/"
+  keywords: ~amd64
+  workflow_filename: net-im-example-appimage-update.yaml
+  example_desktop_file: 'example.desktop'
+  example_appimage_installed_name: 'example.AppImage'
+
+concurrency:
+  group: ci-${{ github.workflow_ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  fetch-latest:
+    if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Git
+        id: publication_base
+        run: |
+          set -euo pipefail
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          base=$(git rev-parse HEAD)
+          branch=$(git symbolic-ref --short HEAD)
+          printf 'base=%s\nbranch=%s\n' "$base" "$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Install required tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget jq coreutils
+          curl -sfL https://github.com/mgdm/htmlq/releases/download/v0.4.0/htmlq-x86_64-linux.tar.gz | sudo tar xz -C /usr/local/bin htmlq
+
+      - name: Install g2
+        uses: arran4/g2-action@v1.2
+
+      - name: Determine latest AppImage
+        id: find_appimage
+        run: |
+          set -euo pipefail
+          source_url="$(curl -sL 'https://downloads.example.com/example/' | htmlq -a href 'a' | grep -iE '\.AppImage$' | sort -V | tail -n1)"
+          if [ -z "$source_url" ]; then
+            echo "failed to find AppImage link" >&2
+            exit 1
+          fi
+          appimage_url="$(curl -sIL -o /dev/null -w '%{url_effective}' "$source_url")"
+          if [ -z "$appimage_url" ]; then
+            echo "failed to resolve AppImage redirect" >&2
+            exit 1
+          fi
+          fname="$(basename "$appimage_url")"
+          artifact_ext="${fname##*.}"
+          if [ -z "$artifact_ext" ] || [ "$artifact_ext" = "$fname" ]; then
+            echo "unable to determine artifact extension from $fname" >&2
+            exit 1
+          fi
+          base_name="${fname%.*}"
+          version="${base_name##*-}"
+          echo "appimage_url=$appimage_url" >> "$GITHUB_ENV"
+          echo "appimage_extension=$artifact_ext" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      - name: Update ebuild
+        env:
+          DESCRIPTION: "Example self-contained desktop client"
+          HOMEPAGE: "https://www.example.com/"
+          LICENSE: "MIT"
+          KEYWORDS: "~amd64"
+        run: |
+          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+          mkdir -p "$ebuild_dir"
+          metadata_file="${ebuild_dir}/metadata.xml"
+          g2 metadata -m "maintainer@example.com:Example Maintainer:person" "$metadata_file"
+          tmp_ebuild_file="${ebuild_dir}/${{ env.epn }}-${version}.ebuild.tmp"
+            # shellcheck disable=SC2016
+            {
+              printf '%s\n' '# SPDX-License-Identifier: '
+                emit_metadata_field() {
+                    local label=$1
+                    local value=$2
+                    local clean_value="${value//$'\r'/}"
+                    clean_value="${clean_value//$'\n'/ }"
+                    local tokens=()
+                    local len=${#clean_value}
+                    local i=0
+                    while [ $i -lt $len ]; do
+                        if [ "${clean_value:i:4}" = "\${P}" ]; then
+                            tokens+=("\${P}")
+                            i=$((i + 4))
+                        elif [ "${clean_value:i:5}" = "\${PV}" ]; then
+                            tokens+=("\${PV}")
+                            i=$((i + 5))
+                        elif [ "${clean_value:i:5}" = "\${PN}" ]; then
+                            tokens+=("\${PN}")
+                            i=$((i + 5))
+                        elif [ "${clean_value:i:9}" = "\${DEPEND}" ]; then
+                            tokens+=("\${DEPEND}")
+                            i=$((i + 9))
+                        else
+                            local c="${clean_value:i:1}"
+                            case "$c" in
+                                \"|\\|\`|\$)
+                                    tokens+=("\\$c")
+                                    ;;
+                                *)
+                                    tokens+=("$c")
+                                    ;;
+                            esac
+                            i=$((i + 1))
+                        fi
+                    done
+                    # KEYWORDS is strictly required by Gentoo QA policy (PG0101/PG0106)
+                    # to be defined at most once and never appended to.
+                    if [ "$label" = "KEYWORDS" ]; then
+                        local full_kw=""
+                        for tok in "${tokens[@]}"; do
+                            full_kw="${full_kw}${tok}"
+                        done
+                        printf '%s="%s"\n' "$label" "$full_kw"
+                        return 0
+                    fi
+                    local prefix="${label}+=\""
+                    local max_chunk=$((80 - ${#prefix} - 1))
+                    echo "${label}=\"\""
+                    [ -z "$value" ] && return 0
+                    local current_line=""
+                    local pending_after_space=""
+                    for tok in "${tokens[@]}"; do
+                        if [ $((${#current_line} + ${#pending_after_space} + ${#tok})) -le $max_chunk ]; then
+                            if [ "$tok" = " " ]; then
+                                current_line="${current_line}${pending_after_space} "
+                                pending_after_space=""
+                            else
+                                pending_after_space="${pending_after_space}${tok}"
+                            fi
+                        else
+                            if [ -n "$current_line" ]; then
+                                printf "%s%s\"\n" "$prefix" "$current_line"
+                                current_line=""
+                                if [ $((${#pending_after_space} + ${#tok})) -le $max_chunk ]; then
+                                    if [ "$tok" = " " ]; then
+                                        current_line="${pending_after_space} "
+                                        pending_after_space=""
+                                    else
+                                        pending_after_space="${pending_after_space}${tok}"
+                                    fi
+                                else
+                                    if [ "$label" = "SRC_URI" ]; then
+                                        if [ "$tok" = " " ]; then
+                                            printf "%s%s \"\n" "$prefix" "$pending_after_space"
+                                            pending_after_space=""
+                                            current_line=""
+                                        else
+                                            pending_after_space="${pending_after_space}${tok}"
+                                        fi
+                                    else
+                                        if [ -n "$pending_after_space" ]; then
+                                            printf "%s%s\"\n" "$prefix" "$pending_after_space"
+                                        fi
+                                        if [ "$tok" = " " ]; then
+                                            current_line=" "
+                                            pending_after_space=""
+                                        else
+                                            pending_after_space="$tok"
+                                        fi
+                                    fi
+                                fi
+                            else
+                                if [ "$label" = "SRC_URI" ]; then
+                                    if [ "$tok" = " " ]; then
+                                        printf "%s%s \"\n" "$prefix" "$pending_after_space"
+                                        pending_after_space=""
+                                        current_line=""
+                                    else
+                                        pending_after_space="${pending_after_space}${tok}"
+                                    fi
+                                else
+                                    if [ -n "$pending_after_space" ]; then
+                                        printf "%s%s\"\n" "$prefix" "$pending_after_space"
+                                    fi
+                                    if [ "$tok" = " " ]; then
+                                        current_line=" "
+                                        pending_after_space=""
+                                    else
+                                        pending_after_space="$tok"
+                                    fi
+                                fi
+                            fi
+                        fi
+                    done
+                    local final="${current_line}${pending_after_space}"
+                    if [ -n "$final" ]; then
+                        printf "%s%s\"\n" "$prefix" "$final"
+                    fi
+                }
+                emit_ebuild_assignment() {
+                    emit_metadata_field "$@"
+                }
+                # Shell helper to wrap provenance fields at exactly 80 chars
+                emit_provenance_field() {
+                    local label=$1
+                    local value=$2
+                    local prefix="#   ${label}: "
+                    local continuation
+                    local width
+                    printf -v continuation '%*s' "${#prefix}" ''
+                    continuation="#${continuation:1}"
+                    while :; do
+                        width=$((80 - ${#prefix}))
+                        if ((${#value} <= width)); then
+                            printf '%s%s\n' "$prefix" "$value"
+                            break
+                        fi
+                        printf '%s%s\n' "$prefix" "${value:0:width}"
+                        value=${value:width}
+                        prefix=$continuation
+                    done
+                }
+                echo '# Generated via:'
+                emit_provenance_field "repository" "${{ github.server_url }}/${{ github.repository }}"
+                emit_provenance_field "commit" "${{ github.sha }}"
+                emit_provenance_field "workflow" ".github/workflows/${{ env.workflow_filename }}"
+
+              echo 'EAPI=8'
+              emit_metadata_field "DESCRIPTION" "$DESCRIPTION"
+              emit_metadata_field "HOMEPAGE" "$HOMEPAGE"
+              emit_metadata_field "LICENSE" "$LICENSE"
+              echo 'SLOT="0"'
+              emit_metadata_field "KEYWORDS" "$KEYWORDS"
+              echo 'IUSE=""'
+              echo 'DEPEND=""'
+              rdepend_val="sys-fs/fuse:0 sys-libs/glibc sys-libs/zlib"
+              emit_metadata_field "RDEPEND" "$rdepend_val"
+              echo 'S="${WORKDIR}"'
+              src_uri_val="${appimage_url} -> \\${P}.${appimage_extension}"
+              emit_metadata_field "SRC_URI" "$src_uri_val"
+                case " $src_uri_val " in
+                    *" mirror://"*|*" mirror+"*|*" fetch+"*) echo 'RESTRICT="strip"' ;;
+                    *" https://"*|*" http://"*|*" ftp://"*) echo 'RESTRICT="strip mirror"' ;;
+                    *) echo 'RESTRICT="strip"' ;;
+                esac
+
+              echo ''
+              echo 'inherit xdg-utils'
+              echo ''
+              echo 'src_install() {'
+              echo '	cp "${DISTDIR}/${P}.${appimage_extension}" "${P}.${appimage_extension}" || die "Failed to copy AppImage"'
+              echo '	chmod a+x "${P}.${appimage_extension}" || die "Can'"'"'t chmod archive file"'
+              echo '	"./${P}.${appimage_extension}" --appimage-extract "${{ env.example_desktop_file }}" || die "Failed to extract .desktop from appimage"'
+              echo '	"./${P}.${appimage_extension}" --appimage-extract "usr/share/icons" || die "Failed to extract hicolor icons from app image"'
+              echo '	exeinto /opt/bin'
+              echo '	newexe "${P}.${appimage_extension}" "${{ env.example_appimage_installed_name }}" || die "Failed to install AppImage"'
+              echo '	insinto /usr/share/applications'
+              echo '	doins "squashfs-root/${{ env.example_desktop_file }}" || die "Failed to install desktop file"'
+              echo '	insinto /usr/share/icons'
+              echo '	doins -r squashfs-root/usr/share/icons/hicolor || die "Failed to install icons"'
+              echo '}'
+              echo 'pkg_postinst() {'
+              echo '	xdg_desktop_database_update'
+              echo '}'
+            } > "$tmp_ebuild_file"
+              if next_version=$(g2 ebuild next-revision --inspect "$tmp_ebuild_file" "${ebuild_dir}" "${version}"); then
+                  next_ebuild_file="${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild"
+                  echo "Content changed or new version for $version. Writing $next_ebuild_file"
+                  mv "$tmp_ebuild_file" "$next_ebuild_file"
+                  ebuild_file="$next_ebuild_file"
+              else
+                  echo "Matches existing ebuild. Skipping."
+                  rm -f "$tmp_ebuild_file"
+                  exit 0
+              fi
+
+            g2 manifest upsert-from-url "$appimage_url" "${{ env.epn }}-${version}.${appimage_extension}" "${ebuild_dir}/Manifest"
+            echo "generated_tag=${version}" >> $GITHUB_OUTPUT
+
+      - name: Deduplicate ebuilds
+        run: |
+          ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+          backup_dir=$(mktemp -d)
+          mkdir -p "${backup_dir}/ebuild"
+          cp -a "${ebuild_dir}"/. "${backup_dir}/ebuild"/
+          for cache_root in "metadata/md5-cache" "metadata/cache"; do
+            cache_dir="./${cache_root}/${{ env.ecn }}"
+            if [ -d "${cache_dir}" ]; then
+              mkdir -p "${backup_dir}/${cache_root}"
+              find "${cache_dir}" -maxdepth 1 -name "${{ env.epn }}-[0-9]*" -exec cp -a {} "${backup_dir}/${cache_root}"/ \;
+            fi
+          done
+          restore_dedup_snapshot() {
+            find "${ebuild_dir}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            cp -a "${backup_dir}/ebuild"/. "${ebuild_dir}"/
+            for cache_root in "metadata/md5-cache" "metadata/cache"; do
+              cache_dir="./${cache_root}/${{ env.ecn }}"
+              if [ -d "${backup_dir}/${cache_root}" ]; then
+                mkdir -p "${cache_dir}"
+                cp -a "${backup_dir}/${cache_root}"/. "${cache_dir}"/
+              fi
+            done
+          }
+          # G2 defers uncertain source cleanup without mutating the package.
+          # Retain the snapshot until both deduplication and Manifest verification succeed.
+          if g2 ebuild deduplicate "${ebuild_dir}" &&
+             g2 manifest verify "${ebuild_dir}"; then
+            rm -rf "${backup_dir}"
+          else
+            rc=$?
+            restore_dedup_snapshot
+            rm -rf "${backup_dir}"
+            exit "${rc}"
+          fi
+
+      - name: Generate md5-cache
+        if: steps.find_appimage.outputs.version
+        run: |
+          mkdir -p profiles metadata
+          if [ -f profiles/repo_name ]; then
+            :
+          else
+            echo "::warning title=Missing profiles/repo_name::profiles/repo_name is missing. Skipping creation because explicit upsert is not enabled."
+          fi
+          if [ ! -f profiles/eapi ]; then
+            echo "8" > profiles/eapi
+          fi
+          if [ ! -f metadata/layout.conf ]; then
+            wget -qO - https://raw.githubusercontent.com/gentoo/gentoo/master/metadata/layout.conf > metadata/layout.conf || true
+          fi
+          if ! grep -q "^cache-formats" metadata/layout.conf; then
+            echo "cache-formats = md5-dict" >> metadata/layout.conf
+          else
+            echo "::warning title=Layout.conf check::cache-formats is already defined in layout.conf, skipping generation."
+          fi
+          g2 cache generate --discover-masters --skip-on-unavailable-metadata "${{ env.ecn }}/${{ env.epn }}"
+
+      - name: Lint output
+        if: steps.find_appimage.outputs.version
+        uses: arran4/g2-action@v1.2
+        with:
+          mode: 'run'
+          action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
+
+      - name: Commit and push changes
+        if: steps.find_appimage.outputs.version
+        env:
+          G2_PUBLICATION_BASE: ${{ steps.publication_base.outputs.base }}
+          G2_PUBLICATION_BRANCH: ${{ steps.publication_base.outputs.branch }}
+          G2_PUBLICATION_RELEASE: ${{ steps.find_appimage.outputs.version }}
+        run: |
+          set -euo pipefail
+          g2 package publish --repo . --atom "${{ env.ecn }}/${{ env.epn }}" \
+            --expected-base "$G2_PUBLICATION_BASE" --branch "$G2_PUBLICATION_BRANCH" \
+            --remote origin --mode push --git-backend git \
+            --message "Add ebuilds for ${{ env.epn }} release $G2_PUBLICATION_RELEASE"

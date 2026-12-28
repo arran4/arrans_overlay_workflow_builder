@@ -340,6 +340,7 @@ func (mac *CmdGenerateArgConfig) cmdGenerateGithubWorkflows(args []string) error
 	config.InputFile = fs.String("input-file", "input.config", "The input with config")
 	config.OutputDir = fs.String("output-dir", "./output", "Directory to output workflows")
 	config.ForceDate = fs.String("force-date", "", "Force a specific date (e.g. 2026-08-13 00:00:00 +0000 UTC) for testing")
+	upstreamOnly := fs.Bool("upstream-only", false, "Default generated packages to upstream-only direct artifact fetches")
 	gentooAuthors := fs.Bool("gentoo-authors", false, "Emit Gentoo Authors copyright header instead of generic MIT.")
 	sourceLicense := fs.String("source-license", "", "Source-level license to emit in headers (e.g., MIT).")
 	generatedGentooAuthors := fs.Bool("generated-ebuild-gentoo-authors", false, "Emit Gentoo Authors copyright header instead of generic MIT.")
@@ -355,6 +356,7 @@ func (mac *CmdGenerateArgConfig) cmdGenerateGithubWorkflows(args []string) error
 		}
 
 		var opts []any
+		opts = append(opts, arrans_overlay_workflow_builder.OptUpstreamOnly(*upstreamOnly))
 		if config.ForceDate != nil && *config.ForceDate != "" {
 			t, err := time.Parse("2006-01-02 15:04:05 -0700 MST", *config.ForceDate)
 			if err == nil {

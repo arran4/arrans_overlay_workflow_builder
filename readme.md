@@ -141,6 +141,25 @@ Look in the `output/` directory for the generated file(s) these should be copied
 directory after being modified. Remember to add: `Category` with the appropriate Gentoo ebuild [category](https://packages.gentoo.org/categories).
 
 
+## Direct artifact downloads
+
+By default, generated ebuilds retain normal Gentoo mirror behavior. For an
+overlay that should fetch its direct download URLs from their upstream sites,
+generate workflows with:
+
+```bash
+arrans_overlay_workflow_builder generate workflows -input-file current.config --upstream-only
+```
+
+Set `Feature Upstream Only => false` in a package's configuration to keep
+normal mirror behavior even with that option. Alternatively use
+`Feature Upstream Only` (or `=> true`) to enable the policy for one package.
+
+Direct HTTP(S)/FTP sources receive `RESTRICT="mirror"`; AppImages retain
+their existing `strip` restriction. Explicit named mirrors or selective
+`mirror+`/`fetch+` URI exceptions are left alone, as are packages without
+a direct source. This policy does not change the URLs or Manifest contents.
+
 ## Package publication
 
 Generated update workflows publish each package and its cache entries together

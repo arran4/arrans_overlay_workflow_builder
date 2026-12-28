@@ -468,6 +468,7 @@ func ParseWorkflowTemplates() (*template.Template, error) {
 type OptGenerateMd5Cache bool
 type OptGenerateOverlay bool
 type OptOverlayRepoName string
+type OptUpstreamOnly bool
 type OptUpsertOverlayRepoName bool
 type OptGentooAuthors bool
 type OptSourceLicense string
@@ -481,6 +482,7 @@ type GenerateGithubWorkflowBase struct {
 	ConfigFile string
 	Schedule   string
 
+	GlobalUpstreamOnly          bool
 	GlobalGenerateMd5Cache      bool
 	GlobalGenerateOverlay       bool
 	GlobalOverlayRepoName       *string
@@ -625,6 +627,8 @@ func (ic *InputConfig) RenderGithubWorkflow(file string, now time.Time, template
 	}
 	for _, opt := range ops {
 		switch o := opt.(type) {
+		case OptUpstreamOnly:
+			base.GlobalUpstreamOnly = bool(o)
 		case OptGenerateMd5Cache:
 			base.GlobalGenerateMd5Cache = bool(o)
 		case OptGenerateOverlay:
@@ -725,6 +729,22 @@ func (b *GenerateGithubWorkflowBase) WorkaroundVersionReplacement() string {
 
 func (b *GenerateGithubWorkflowBase) WorkaroundGentooVersionRegularExpression() string {
 	return b.InputConfig.WorkaroundGentooVersionRegularExpression()
+}
+
+// UpstreamOnly resolves the default fetch policy with a per-package override.
+func (b *GenerateGithubWorkflowBase) UpstreamOnly() (bool, error) {
+	v, ok := b.Features["Upstream Only"]
+	if !ok {
+		return b.GlobalUpstreamOnly, nil
+	}
+	switch v {
+	case "", "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("feature Upstream Only must be true or false (got %q)", v)
+	}
 }
 
 func (b *GenerateGithubWorkflowBase) FeatureGenerateMd5Cache() bool {
