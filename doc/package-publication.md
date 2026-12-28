@@ -1,44 +1,37 @@
-# Prepared package publication
+# Package publication
 
-The five generated workflows capture the checkout's exact branch and HEAD
-before their candidate loop. After the existing deduplication, cache generation
-and package lint, they call one shared `g2 package publish` step. This requires
-G2 v0.0.116 or newer. The installer remains a separate operation; no change to
-recipe retention, Manifest generation or cache generation is implied.
+Generated update workflows publish the prepared package in one commit after
+package generation, Manifest reconciliation, cache generation and lint. They
+require G2 v0.0.116 or later. The default configuration uses native Git and
+requires no additional settings.
 
-Publication validates the whole dirty worktree before staging. The prepared
-package's changes (including tracked deletions and its exact recipe-associated
-cache entries) are published together. Cache scope is determined by G2, not a
-shell wildcard or the cache-generation feature. No unrelated repository changes
-or cache deletions for retained recipes are accepted. Overlay-initialization
-changes outside the package must be handled separately, not silently committed.
-No-op is successful; errors fail the workflow rather than being swallowed.
+## Configuration
 
-## Transport and retry
+Add these optional directives to a package's configuration alongside its
+other `Feature` directives:
 
-Native Git is the default: it uses the checkout's configured Git credentials
-and the same package guard as Go Git. For a GitHub workflow using Go Git instead:
+| Directive | Values | Default |
+| --- | --- | --- |
+| `Feature Publication Git Backend => git` | `git`, `go-git` | `git` |
+| `Feature Publication Retry Nonoverlap` | `true`, `false` (no value means `true`) | `false` |
 
-```
-Feature Publication Git Backend => go-git
-```
+Use `git` for the checkout's configured Git credentials. Use `go-git` to
+publish through G2's Go Git HTTPS transport with the workflow's GitHub token.
+Both modes validate and publish the same package changes.
 
-Only the final publication step supplies the existing GitHub token via an
-environment variable. No token is put on the command line. G2 uses its scoped
-HTTPS transport without changing the checkout's configured remote.
+By default, an update fails if the remote branch changes after checkout.
+Enable non-overlapping retry if independent package updates commonly run
+concurrently. Up to two retries are allowed when the remote changes do not
+touch the package or its cache entries. Conflicting changes and remote history
+rewrites are rejected.
 
-Strict publication is the default; any changed remote base fails. To
-explicitly allow at most two independent fast-forward replay attempts:
+## What gets published
 
-```
-Feature Publication Retry Nonoverlap
-```
+A package update includes its recipe directory and associated metadata cache
+entries, including authorized deletions. Unrelated changes and cache deletions
+for retained recipes are rejected. An unchanged package produces no commit.
 
-Use `=> false` or omit that feature for strict behavior. The replay is performed
-in disposable checkouts; neither the source checkout nor existing remote
-history is rewritten. A changed package, cache scope, branch deletion, rewind,
-unexpected local HEAD, or rejected push fails closed.
-
-CI runs the real released G2 on isolated bare repositories, including the nine
-original publication guard scenarios. Ordinary unit tests cover the generated
-configuration and complete workflow fixtures.
+If a workflow reports unrelated changes from overlay initialization, configure
+the overlay first and rerun the updater. If publication fails due to a changed
+base, rerun against the new checkout after reviewing any conflicting package
+changes. Neither mode rewrites existing remote history.
