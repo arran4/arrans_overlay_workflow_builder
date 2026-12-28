@@ -404,6 +404,11 @@ jobs:
         env:
           G2_EXPECTED_VERSION: ${{ steps.g2-release.outputs.tag }}
         run: go test ./... -v
+      - name: Prepared package publication through released G2
+        env:
+          G2_EXPECTED_VERSION: ${{ steps.g2-release.outputs.tag }}
+          WFBUILDER_TEST_PUBLICATION: "1"
+        run: go test -count=1 -v -run '^TestReleasedG2PreparedPublication(GoGitHTTPS)?$' .
       - name: Validate downstream workflow generation
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
