@@ -1395,7 +1395,7 @@ func (ic *InputConfig) PublicationGitBackend() (string, error) {
 	case "git", "go-git":
 		return v, nil
 	default:
-		return "", fmt.Errorf("Feature Publication Git Backend must be git or go-git (got %q)", v)
+		return "", fmt.Errorf("feature Publication Git Backend must be git or go-git (got %q)", v)
 	}
 }
 
@@ -1408,7 +1408,7 @@ func (ic *InputConfig) PublicationRetryNonoverlap() (bool, error) {
 	if v == "" || v == "true" {
 		return true, nil
 	}
-	return false, fmt.Errorf("Feature Publication Retry Nonoverlap must be true or false (got %q)", v)
+	return false, fmt.Errorf("feature Publication Retry Nonoverlap must be true or false (got %q)", v)
 }
 
 func (ic *InputConfig) FeatureGenerateMd5Cache() bool {

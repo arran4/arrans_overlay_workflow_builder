@@ -91,8 +91,8 @@ g2 package publish --repo . --atom "${{ env.ecn }}/${{ env.epn }}" \
   --message "Add ebuilds for ${{ env.epn }} release $G2_PUBLICATION_RELEASE"
 `, library.Run)
 	for _, tc := range []struct{ features, want string }{
-		{"Feature Publication Git Backend => auto\n", "Feature Publication Git Backend must be git or go-git"},
-		{"Feature Publication Retry Nonoverlap => yes\n", "Feature Publication Retry Nonoverlap must be true or false"},
+		{"Feature Publication Git Backend => auto\n", "feature Publication Git Backend must be git or go-git"},
+		{"Feature Publication Retry Nonoverlap => yes\n", "feature Publication Retry Nonoverlap must be true or false"},
 	} {
 		cfg := `Type Github Binary Release
 GithubProjectUrl https://github.com/test/test
@@ -195,9 +195,10 @@ func TestReleasedG2PreparedPublication(t *testing.T) {
 				put(work, "outside", "outside mutation\n")
 			case "remote independent", "remote independent strict", "remote owned", "remote cache addition":
 				p := "outside"
-				if scenario == "remote owned" {
+				switch scenario {
+				case "remote owned":
 					p = recipe
-				} else if scenario == "remote cache addition" {
+				case "remote cache addition":
 					p = absentCache
 				}
 				put(competitor, p, "remote mutation\n")
