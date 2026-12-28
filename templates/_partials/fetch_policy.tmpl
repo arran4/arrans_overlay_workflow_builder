@@ -1,0 +1,7 @@
+[[ define "fetch_policy" ]]
+                case " $src_uri_val " in
+                    *" mirror://"*|*" mirror+"*|*" fetch+"*) [[ if .Strip ]]echo 'RESTRICT="strip"'[[ else ]]:[[ end ]] ;;
+                    *" https://"*|*" http://"*|*" ftp://"*) echo 'RESTRICT="[[ if .Strip ]]strip [[ end ]]mirror"' ;;[[ if .Strip ]]
+                    *) echo 'RESTRICT="strip"' ;;[[ end ]]
+                esac
+[[- end ]]
