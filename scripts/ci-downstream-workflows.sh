@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Validate the real downstream configuration in CI without embedding a copy in
 # this generator repository. The immutable Git SHA makes PR runs reproducible.
-overlay_ref="8c0dd8b34fb67703acbea4aadd38197a93e2c1aa"
-config_sha256="e8b92754dab2c14ebf15e4ea389706ca944c86866fa75975f9b0d7cddd498e1f"
+overlay_ref="c2de230cc153056cd39d19f64808dd90d9aac623"
+config_sha256="39b9f8cf5611352e0ff1a924d08a0087e4939068986dc34f2481e29cd0ad0aef"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 

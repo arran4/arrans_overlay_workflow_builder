@@ -132,6 +132,7 @@ func GenerateGithubWorkflowsFromInputConfigs(file string, inputConfigs []*InputC
 	}
 	outputs := make([]renderedOutput, 0, len(inputConfigs))
 	targets := make(map[string]bool)
+	var measurements []workflowBudgetMeasurement
 	for _, inputConfig := range inputConfigs {
 		targetPath, content, err := inputConfig.RenderGithubWorkflow(file, now, templates, outputDir, version, ops...)
 		if err != nil {
@@ -142,11 +143,21 @@ func GenerateGithubWorkflowsFromInputConfigs(file string, inputConfigs []*InputC
 			return fmt.Errorf("duplicate workflow output path %s", targetPath)
 		}
 		targets[targetPath] = true
+		metrics, err := measureWorkflowBudget(targetPath, file+":"+inputConfig.Category+"/"+inputConfig.EbuildName, content)
+		if err != nil {
+			return err
+		}
+		measurements = append(measurements, metrics...)
 		outputs = append(outputs, renderedOutput{path: targetPath, content: content})
 	}
 
 	if len(outputs) == 0 {
 		return nil
+	}
+
+	reportWorkflowBudgets(measurements)
+	if err := validateWorkflowBudget(measurements); err != nil {
+		return err
 	}
 
 	// Inspect the complete previous state before any filesystem mutation. A
@@ -705,6 +716,13 @@ func (ic *InputConfig) GenerateGithubWorkflow(file string, now time.Time, templa
 		}
 	}
 
+	measurements, err := measureWorkflowBudget(filePath, file+":"+ic.Category+"/"+ic.EbuildName, rendered)
+	if err != nil {
+		return err
+	}
+	if err := validateWorkflowBudget(measurements); err != nil {
+		return err
+	}
 	if err := fsys.WriteFile(filePath, rendered, 0644); err != nil {
 		return fmt.Errorf("writing %s: %w", filePath, err)
 	}

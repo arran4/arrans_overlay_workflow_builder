@@ -360,6 +360,17 @@ This repository includes a deterministic, hermetic smoke test suite in `smoke_te
 Batch workflow output safety and failure recovery are documented in
 [Batch workflow publication](doc/batch-publication.md).
 
+### Workflow size budgets
+
+The generator validates the complete rendered batch before writing any workflow file. The internal limits leave headroom below GitHub Actions' documented 21,000-character `run` and 500 KB workflow limits:
+
+| Metric | Advisory warning | Hard limit |
+| --- | ---: | ---: |
+| Decoded `run` scalar (Unicode characters, CRLF allowance) | 16,000 | 18,000 |
+| Serialized UTF-8 workflow (bytes) | 250,000 | 400,000 |
+
+The YAML parser decodes quoted, folded and literal scalars; each LF in the decoded command is conservatively counted as CRLF (existing CRLF pairs are counted once). Runtime `${{ ... }}` expressions are counted as emitted, because their final values are not known at generation time. File length is the actual serialized byte count. The limits are inclusive: exceeding an advisory threshold warns, exceeding a hard limit rejects the entire batch. Diagnostics identify the workflow, source configuration/package, job and step. Reduce or split oversized commands rather than overriding the budget. Batch generation reports the five largest runs and workflow files; the pinned downstream CI validates these alongside its existing deterministic generation, actionlint and shell checks.
+
 ## Global Flags
 
 *   `--gentoo-authors` / `--generated-ebuild-gentoo-authors`: Emit Gentoo Authors copyright header instead of generic SPDX MIT (default `false`).
