@@ -57,6 +57,7 @@ jobs:
           KEYWORDS: "~amd64"
         run: |
           ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+[[- template "generation_failure" . ]]
           mkdir -p "$ebuild_dir"
 
           metadata_file="${ebuild_dir}/metadata.xml"
@@ -81,7 +82,7 @@ jobs:
 [[ end ]]
             # Semantic Version format check (skip invalid tags)
             if ! echo "$version" | egrep -q '[[- if .WorkaroundGentooVersionRegularExpression ]][[ .WorkaroundGentooVersionRegularExpression ]][[- else ]]^([0-9]+)\.([0-9]+)(\.([0-9]+))?(-r[0-9]+)?((_)(alpha|beta|rc|p)[0-9]*)*$[[- end ]]'; then
-              echo "$tag / $version doesn't match gentoo version regexp; skipping"
+              echo "SKIPPED_UNSUPPORTED_RELEASE: $tag / $version doesn't match gentoo version regexp; skipping"
               continue
             fi
 
@@ -156,11 +157,10 @@ jobs:
               if ! g2 manifest upsert-from-url "https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/archive/refs/tags/${tag}.tar.gz" "${{ env.epn }}-${version}.tar.gz" "${ebuild_dir}/Manifest"; then failed=1; fi
 
               if [ "$failed" -eq 1 ]; then
-                  echo "Failed to generate manifest for $tag. Skipping..."
-                  rm -f "$ebuild_file"
-                  continue
+                  echo "FAILED_RELEASE_ASSET: Manifest generation failed for $tag" >&2
+                  exit 1
               fi
-              echo "generated_tag=${tag}" >> $GITHUB_OUTPUT
+              echo "generated_tag=${tag}" >> "$generation_backup/outputs"
           done
 
       - name: Deduplicate ebuilds

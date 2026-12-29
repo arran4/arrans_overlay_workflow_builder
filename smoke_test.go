@@ -60,7 +60,7 @@ if [[ "$1" == "ebuild" && "$2" == "install" ]]; then
     [[ "$1" == --from && "$3" == --to && "$4" == . && "$5" == --atom && "$7" == --mode && "$8" == apply && "$9" == --cache-mode && "${10}" == none && "${11}" == --format && "${12}" == json ]] || exit 1
     cp -- "$2" "$6/${2##*/}" || exit 1
     if [[ -n "${RUNNER_TEMP:-}" ]]; then printf '%s\n' "$6/${2##*/}" >> "$RUNNER_TEMP/g2_install_log.txt"; fi
-    printf '{"action":"create"}\n'
+    printf '{"action":"create","status":"changed"}\n'
     exit 0
 fi
 ` + rest

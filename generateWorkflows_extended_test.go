@@ -149,7 +149,7 @@ func TestLintOutputConditionalIsPresent(t *testing.T) {
 		{
 			name:              "Web AppImage",
 			configType:        "Web AppImage",
-			expectedCondition: "if: steps.find_appimage.outputs.version",
+			expectedCondition: "if: steps.process_releases.outputs.generated_tag",
 			expectedFilename:  ".github/workflows/app-misc-test-appimage-update.yaml",
 		},
 	}

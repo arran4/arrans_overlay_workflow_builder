@@ -1,10 +1,15 @@
 [[ define "ebuild_revision_and_manifest" ]]
               if next_version=$(g2 ebuild next-revision --inspect "$tmp_ebuild_file" "${ebuild_dir}" "${version}"); then
-                  next_ebuild_file="${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild"
-                  echo "Content changed or new version for $version. Writing $next_ebuild_file"
-                  mv "$tmp_ebuild_file" "$next_ebuild_file"
-                  ebuild_file="$next_ebuild_file"
+                  ebuild_file="${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild"
+                  echo "Content changed or new version for $version. Writing $ebuild_file"
+                  mv "$tmp_ebuild_file" "$ebuild_file"
               else
+                  rc=$?
+                  # next-revision prints the matching existing version and exits 1.
+                  if [ "$rc" -ne 1 ] || [ -z "$next_version" ] || [ ! -f "${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild" ]; then
+                      echo "FAILED_CANDIDATE: next-revision failed for $version" >&2
+                      exit 1
+                  fi
 [[- if .WorkaroundCheckAssetSize ]]
                   highest_rev_ebuild=$(find "${ebuild_dir}" -maxdepth 1 \( -name "${{ env.epn }}-${version}.ebuild" -o -name "${{ env.epn }}-${version}-r*.ebuild" \) 2>/dev/null | sort -V | tail -n 1)
                   highest_rev_file=$(basename "$highest_rev_ebuild")
@@ -12,10 +17,10 @@
   [[- range $i, $externalResource := .ExternalResources ]]
     [[- if eq (printf "%v" $i) "0" ]]
       [[- if $.WorkaroundSemanticVersionPrereleaseHack1 ]]
-                  remote_size=$(curl -sL --head "[[ if $.CustomDownloadUrl ]][[ $.CustomDownloadUrl | actionvardoublequoted ]][[ else ]][[ if $.DownloadBaseUrl ]][[ $.DownloadBaseUrl | actionvardoublequoted ]][[ else ]][[ if $.UseReleaseBase ]]${release_base}/[[ else ]]https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}/[[ end ]][[ end ]][[ end ]][[ $externalResource.ReleaseFilename | formatReleaseFilenameForUrl $.WorkaroundSemanticVersionPrereleaseHack1 ]]" | grep -i 'content-length' | awk '{print $2}' | tr -d '\r')
+                  remote_size=$(set -o pipefail; curl -fsL --head "[[ if $.CustomDownloadUrl ]][[ $.CustomDownloadUrl | actionvardoublequoted ]][[ else ]][[ if $.DownloadBaseUrl ]][[ $.DownloadBaseUrl | actionvardoublequoted ]][[ else ]][[ if $.UseReleaseBase ]]${release_base}/[[ else ]]https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}/[[ end ]][[ end ]][[ end ]][[ $externalResource.ReleaseFilename | formatReleaseFilenameForUrl $.WorkaroundSemanticVersionPrereleaseHack1 ]]" | awk 'tolower($1) == "content-length:" {print $2}' | tr -d '\r') || { echo "FAILED_RELEASE_ASSET: Could not inspect $version" >&2; exit 1; }
                   local_distfile="${highest_rev_p}-[[ $externalResource.ReleaseFilename | actionvardoublequoted ]]"
       [[- else ]]
-                  remote_size=$(curl -sL --head "[[ if $.CustomDownloadUrl ]][[ $.CustomDownloadUrl | actionvardoublequoted ]][[ else ]][[ if $.DownloadBaseUrl ]][[ $.DownloadBaseUrl | actionvardoublequoted ]][[ else ]][[ if $.UseReleaseBase ]]${release_base}/[[ else ]]https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}/[[ end ]][[ end ]][[ end ]][[ $externalResource.ReleaseFilename | formatReleaseFilenameForUrl $.WorkaroundSemanticVersionPrereleaseHack1 ]]" | grep -i 'content-length' | awk '{print $2}' | tr -d '\r')
+                  remote_size=$(set -o pipefail; curl -fsL --head "[[ if $.CustomDownloadUrl ]][[ $.CustomDownloadUrl | actionvardoublequoted ]][[ else ]][[ if $.DownloadBaseUrl ]][[ $.DownloadBaseUrl | actionvardoublequoted ]][[ else ]][[ if $.UseReleaseBase ]]${release_base}/[[ else ]]https://github.com/${{ env.github_owner }}/${{ env.github_repo }}/releases/download/${tag}/[[ end ]][[ end ]][[ end ]][[ $externalResource.ReleaseFilename | formatReleaseFilenameForUrl $.WorkaroundSemanticVersionPrereleaseHack1 ]]" | awk 'tolower($1) == "content-length:" {print $2}' | tr -d '\r') || { echo "FAILED_RELEASE_ASSET: Could not inspect $version" >&2; exit 1; }
                   local_distfile="${highest_rev_p}-[[ $externalResource.ReleaseFilename | actionvardoublequoted ]]"
       [[- end ]]
                   local_size=$(grep "DIST $local_distfile " "${ebuild_dir}/Manifest" | awk '{print $3}')
@@ -34,12 +39,12 @@
                       mv "$highest_rev_ebuild" "$ebuild_file"
                       rm -f "$tmp_ebuild_file"
                   else
-                      echo "Matches existing ebuild. Skipping."
+                      echo "NO_CHANGE: $version matches existing ebuild"
                       rm -f "$tmp_ebuild_file"
                       [[ if exitOnMatch $ ]]exit 0[[ else ]]continue[[ end ]]
                   fi
 [[- else ]]
-                  echo "Matches existing ebuild. Skipping."
+                  echo "NO_CHANGE: $version matches existing ebuild"
                   rm -f "$tmp_ebuild_file"
                   [[ if exitOnMatch $ ]]exit 0[[ else ]]continue[[ end ]]
 [[- end ]]
