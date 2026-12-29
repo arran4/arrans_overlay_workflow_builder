@@ -62,6 +62,7 @@ jobs:
           KEYWORDS: [[ if .MaskedKeywords ]][[ .MaskedKeywords | quoteStr ]][[ else ]]"~amd64"[[ end ]]
         run: |
           ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+[[- template "generation_failure" . ]]
           mkdir -p "$ebuild_dir"
           metadata_file="${ebuild_dir}/metadata.xml"
           g2 metadata [[ .G2MetadataArgs ]] "$metadata_file"
@@ -82,7 +83,7 @@ jobs:
             [[- if .WorkaroundTagPrefix ]]
             version="${tag#[[- .WorkaroundTagPrefix ]]}"
             if [ "${version}" = "${tag}" ]; then
-                echo "$version == $tag so there is no [[ .WorkaroundTagPrefix ]] removed skipping"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: $version == $tag so there is no [[ .WorkaroundTagPrefix ]] removed skipping"
                 continue
             fi
             [[ else ]]
@@ -92,7 +93,7 @@ jobs:
           for tag in $tags; do
             version="${tag#[[- .WorkaroundTagPrefix ]]v}"
             if [ "${version}" = "${tag}" ]; then
-                echo "$version == $tag so there is no [[ .WorkaroundTagPrefix ]]v removed skipping"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: $version == $tag so there is no [[ .WorkaroundTagPrefix ]]v removed skipping"
                 continue
             fi
 [[ end ]]
@@ -107,7 +108,7 @@ jobs:
             version="$(echo "${version}" | sed 's/^\([0-9]\+\(\.[0-9]\+\)*\)\(-r[0-9]*\)\?\([-_]\(alpha\|beta\|rc\|p\)\(\|\.\?\([0-9]\+\)\)\)$/\1_\5\3\7/')"
 [[ end ]]
             if ! echo "${version}" | grep -E '[[- if .WorkaroundGentooVersionRegularExpression ]][[ .WorkaroundGentooVersionRegularExpression ]][[- else ]]^([0-9]+)\.([0-9]+)(\.([0-9]+))?(-r[0-9]+)?((_)(alpha|beta|rc|p)[0-9]*)*$[[- end ]]'; then
-                echo "version: $version doesn't match regexp"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: version: $version doesn't match regexp"
                 continue
             fi
             # shellcheck disable=SC2001
@@ -115,7 +116,7 @@ jobs:
             if [[`[[ ! -v releaseTypes[${releaseType:=release}] ]]`]]; then
                 releaseTypes[${releaseType:=release}]="$version"
             else
-                echo "Already have a newier ${releaseType:=release} release: ${releaseTypes[${releaseType:=release}]}"
+                echo "SKIPPED_SUPERSEDED_RELEASE: Already have a newier ${releaseType:=release} release: ${releaseTypes[${releaseType:=release}]}"
                 continue
             fi
             tmp_ebuild_file="${ebuild_dir}/${{ env.epn }}-${version}.ebuild.tmp"
@@ -266,14 +267,13 @@ jobs:
               failed=0
 [[- template "manifest_upsert" (dict "ExternalResources" .ExternalResources "IsAppImage" true "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadBaseUrl" "" ) ]]
               if [ "$failed" -eq 1 ]; then
-                  echo "Failed to generate manifest for $tag. Skipping..."
-                  rm -f "$ebuild_file"
-                  continue
+                  echo "FAILED_RELEASE_ASSET: Manifest generation failed for $tag" >&2
+                  exit 1
               fi
 [[ if .CustomBuildSteps ]]
               [[ .CustomBuildSteps ]]
 [[ end ]]
-              echo "generated_tag=${tag}" >> $GITHUB_OUTPUT
+              echo "generated_tag=${tag}" >> "$generation_backup/outputs"
           done
 
       - name: Deduplicate ebuilds

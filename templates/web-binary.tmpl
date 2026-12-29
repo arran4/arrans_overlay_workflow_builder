@@ -60,6 +60,7 @@ jobs:
           KEYWORDS: [[ if .MaskedKeywords ]][[ .MaskedKeywords | quoteStr ]][[ else ]]"~amd64"[[ end ]]
         run: |
           ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+[[- template "generation_failure" . ]]
           mkdir -p "$ebuild_dir"
           metadata_file="${ebuild_dir}/metadata.xml"
           g2 metadata [[ .G2MetadataArgs ]] "$metadata_file"
@@ -89,7 +90,7 @@ jobs:
             [[- if .WorkaroundTagPrefix ]]
             version="${tag#[[- .WorkaroundTagPrefix ]]}"
             if [ "${version}" = "${tag}" ]; then
-                echo "$version == $tag so there is no [[ .WorkaroundTagPrefix ]] removed skipping"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: $version == $tag so there is no [[ .WorkaroundTagPrefix ]] removed skipping"
                 continue
             fi
             [[ else ]]
@@ -101,7 +102,7 @@ jobs:
             if echo "$tag" | grep -qE '^v?[0-9]'; then
                 version="${tag#v}"
             elif [ "${version}" = "${tag}" ]; then
-                echo "$version == $tag so there is no [[- .WorkaroundTagPrefix ]] v removed skipping"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: $version == $tag so there is no [[- .WorkaroundTagPrefix ]] v removed skipping"
                 continue
             fi
 [[ end ]]
@@ -116,19 +117,19 @@ jobs:
             version="$(echo "${version}" | sed 's/^\([0-9]\+\(\.[0-9]\+\)*\)\(-r[0-9]*\)\?\([-_]\(alpha\|beta\|rc\|p\)[0-9]*\)$/\1_\5\3/')"
 [[ end ]]
             if ! echo "${version}" | grep -E '[[- if .WorkaroundGentooVersionRegularExpression ]][[ .WorkaroundGentooVersionRegularExpression ]][[- else ]]^([0-9]+)\.([0-9]+)(\.([0-9]+))?(-r[0-9]+)?((_)(alpha|beta|rc|p)[0-9]*)*$[[- end ]]'; then
-                echo "tag / $version doesn't match regexp; skipping"
+                echo "SKIPPED_UNSUPPORTED_RELEASE: tag / $version doesn't match regexp; skipping"
                 continue
             fi
             # shellcheck disable=SC2001
             releaseType="$(echo "${version}" | sed -n 's/^[^_]\+_\(alpha\|beta\|rc\|p[0-9]*\).*$/\1/p')"
             if [[`[[ ! -v releaseTypes[${releaseType:=release}] ]]`]]; then
                 if [[`[[ -v releaseTypes[release] ]]`]]; then
-                  echo "Already have a newer main release: ${releaseTypes[release]}"
+                  echo "SKIPPED_SUPERSEDED_RELEASE: Already have a newer main release: ${releaseTypes[release]}"
                   continue
                 fi
                 releaseTypes[${releaseType:=release}]="${version}"
             else
-                echo "Already have a newer ${releaseType:=release} release: ${releaseTypes[${releaseType:=release}]}"
+                echo "SKIPPED_SUPERSEDED_RELEASE: Already have a newer ${releaseType:=release} release: ${releaseTypes[${releaseType:=release}]}"
                 continue
             fi
             tmp_ebuild_file="${ebuild_dir}/${{ env.epn }}-${version}.ebuild.tmp"
@@ -145,8 +146,8 @@ jobs:
             G2_PIPELINE="${G2_PIPELINE//\${TAG\}/${tag}}"
             resolved_url="$(python3 "$RUNNER_TEMP/g2-pipeline.py" "$G2_PIPELINE")"
             if [ -z "$resolved_url" ]; then
-                echo "Failed to resolve download URL for $version and resource [[ $i ]]" >&2
-                continue
+                echo "FAILED_RELEASE_ASSET: Failed to resolve download URL for $version and resource [[ $i ]]" >&2
+                exit 1
             fi
             resolved_download_urls["[[ $i ]]"]="$resolved_url"
             [[- end ]]
@@ -336,14 +337,13 @@ jobs:
               failed=0
 [[- template "manifest_upsert" (dict "ExternalResources" .ExternalResources "IsAppImage" false "WorkaroundSemanticVersionPrereleaseHack1" $.WorkaroundSemanticVersionPrereleaseHack1 "CustomDownloadUrl" $.CustomDownloadUrl "DownloadPipeline" $.InputConfig.GetDownloadPipeline "DownloadBaseUrl" $.DownloadBaseUrl ) ]]
               if [ "$failed" -eq 1 ]; then
-                  echo "Failed to generate manifest for $tag. Skipping..."
-                  rm -f "$ebuild_file"
-                  continue
+                  echo "FAILED_RELEASE_ASSET: Manifest generation failed for $tag" >&2
+                  exit 1
               fi
 [[ if .CustomBuildSteps ]]
               [[ .CustomBuildSteps ]]
 [[ end ]]
-              echo "generated_tag=${tag}" >> $GITHUB_OUTPUT
+              echo "generated_tag=${tag}" >> "$generation_backup/outputs"
           done
 
       - name: Deduplicate ebuilds

@@ -102,6 +102,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_ENV"
 
       - name: Update ebuild
+        id: process_releases
         env:
           DESCRIPTION: "Example self-contained desktop client"
           HOMEPAGE: "https://www.example.com/"
@@ -109,6 +110,29 @@ jobs:
           KEYWORDS: "~amd64"
         run: |
           ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+          set -e
+          # Preserve the package as it was before this generation step.
+          generation_backup=$(mktemp -d)
+          if [ -d "$ebuild_dir" ]; then
+            cp -a "$ebuild_dir" "$generation_backup/package"
+          fi
+          finish_generation() {
+            rc=$?
+            if [ "$rc" -eq 0 ] && [ -f "$generation_backup/outputs" ]; then
+              cat "$generation_backup/outputs" >> "$GITHUB_OUTPUT" || rc=$?
+            fi
+            if [ "$rc" -ne 0 ]; then
+              # A candidate failure must not leave earlier writes or partial DIST facts.
+              if ! rm -rf -- "$ebuild_dir" ||
+                 { [ -d "$generation_backup/package" ] && ! cp -a "$generation_backup/package" "$ebuild_dir"; }; then
+                echo "Package restoration failed; retained snapshot: $generation_backup" >&2
+                exit 1
+              fi
+            fi
+            rm -rf -- "$generation_backup"
+            exit "$rc"
+          }
+          trap finish_generation EXIT
           mkdir -p "$ebuild_dir"
           metadata_file="${ebuild_dir}/metadata.xml"
           g2 metadata -m "maintainer@example.com:Example Maintainer:person" "$metadata_file"
@@ -273,8 +297,9 @@ jobs:
               rdepend_val="sys-fs/fuse:0 sys-libs/glibc sys-libs/zlib"
               emit_metadata_field "RDEPEND" "$rdepend_val"
               echo 'S="${WORKDIR}"'
-              src_uri_val="${appimage_url} -> \\${P}.${appimage_extension}"
+              src_uri_val="${appimage_url} -> \${P}.${appimage_extension}"
               emit_metadata_field "SRC_URI" "$src_uri_val"
+              emit_metadata_field "appimage_extension" "$appimage_extension"
                 case " $src_uri_val " in
                     *" mirror://"*|*" mirror+"*|*" fetch+"*) echo 'RESTRICT="strip"' ;;
                     *" https://"*|*" http://"*|*" ftp://"*) echo 'RESTRICT="strip mirror"' ;;
@@ -301,18 +326,26 @@ jobs:
               echo '}'
             } > "$tmp_ebuild_file"
               if next_version=$(g2 ebuild next-revision --inspect "$tmp_ebuild_file" "${ebuild_dir}" "${version}"); then
-                  next_ebuild_file="${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild"
-                  echo "Content changed or new version for $version. Writing $next_ebuild_file"
-                  mv "$tmp_ebuild_file" "$next_ebuild_file"
-                  ebuild_file="$next_ebuild_file"
+                  ebuild_file="${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild"
+                  echo "Content changed or new version for $version. Writing $ebuild_file"
+                  mv "$tmp_ebuild_file" "$ebuild_file"
               else
-                  echo "Matches existing ebuild. Skipping."
+                  rc=$?
+                  # next-revision prints the matching existing version and exits 1.
+                  if [ "$rc" -ne 1 ] || [ -z "$next_version" ] || [ ! -f "${ebuild_dir}/${{ env.epn }}-${next_version}.ebuild" ]; then
+                      echo "FAILED_CANDIDATE: next-revision failed for $version" >&2
+                      exit 1
+                  fi
+                  echo "NO_CHANGE: $version matches existing ebuild"
                   rm -f "$tmp_ebuild_file"
                   exit 0
               fi
 
-            g2 manifest upsert-from-url "$appimage_url" "${{ env.epn }}-${version}.${appimage_extension}" "${ebuild_dir}/Manifest"
-            echo "generated_tag=${version}" >> $GITHUB_OUTPUT
+            if ! g2 manifest upsert-from-url "$appimage_url" "${{ env.epn }}-${version}.${appimage_extension}" "${ebuild_dir}/Manifest"; then
+              echo "FAILED_RELEASE_ASSET: Manifest generation failed for $version" >&2
+              exit 1
+            fi
+            echo "generated_tag=${version}" >> "$generation_backup/outputs"
 
       - name: Deduplicate ebuilds
         run: |
@@ -351,7 +384,7 @@ jobs:
           fi
 
       - name: Generate md5-cache
-        if: steps.find_appimage.outputs.version
+        if: steps.process_releases.outputs.generated_tag
         run: |
           mkdir -p profiles metadata
           if [ -f profiles/repo_name ]; then
@@ -373,18 +406,18 @@ jobs:
           g2 cache generate --discover-masters --skip-on-unavailable-metadata "${{ env.ecn }}/${{ env.epn }}"
 
       - name: Lint output
-        if: steps.find_appimage.outputs.version
+        if: steps.process_releases.outputs.generated_tag
         uses: arran4/g2-action@v1.2
         with:
           mode: 'run'
           action: 'lint -fail-severity error . ${{ env.ecn }}/${{ env.epn }}'
 
       - name: Commit and push changes
-        if: steps.find_appimage.outputs.version
+        if: steps.process_releases.outputs.generated_tag
         env:
           G2_PUBLICATION_BASE: ${{ steps.publication_base.outputs.base }}
           G2_PUBLICATION_BRANCH: ${{ steps.publication_base.outputs.branch }}
-          G2_PUBLICATION_RELEASE: ${{ steps.find_appimage.outputs.version }}
+          G2_PUBLICATION_RELEASE: ${{ steps.process_releases.outputs.generated_tag }}
         run: |
           set -euo pipefail
           g2 package publish --repo . --atom "${{ env.ecn }}/${{ env.epn }}" \
