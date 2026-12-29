@@ -120,3 +120,69 @@ func TestWorkflowBudgetSingleGeneratorRejects(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "original", string(data))
 }
+
+// The existing high-variant fixture uses the real native path and exercises
+// synthetic combinations with legacy fallback switches. A valid preview is not
+// permission to publish an oversized workflow.
+func TestWorkflowBudgetHighVariantPublication(t *testing.T) {
+	data, err := os.ReadFile("examples/example.config")
+	require.NoError(t, err)
+	configs, err := ParseInputConfigReader(strings.NewReader(string(data)))
+	require.NoError(t, err)
+	var large *InputConfig
+	for _, cfg := range configs {
+		if cfg.Type == "Github Binary Release" && cfg.EbuildName == "chezmoi-bin.ebuild" {
+			large = cfg
+			break
+		}
+	}
+	require.NotNil(t, large)
+	for _, tc := range []struct {
+		name, customURL string
+		checkSize       bool
+	}{
+		{name: "native"}, {name: "asset-size fallback", checkSize: true}, {name: "custom download fallback", customURL: "https://example.org/releases/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := *large
+			cfg.CustomDownloadUrl = tc.customURL
+			if tc.checkSize {
+				cfg.Workarounds = make(map[string]string, len(large.Workarounds)+1)
+				for k, v := range large.Workarounds {
+					cfg.Workarounds[k] = v
+				}
+				cfg.Workarounds["Check Asset Size"] = ""
+			}
+			fixed := time.Date(2026, 8, 13, 0, 0, 0, 0, time.UTC)
+			dir := t.TempDir()
+			tmpl, err := ParseWorkflowTemplates()
+			require.NoError(t, err)
+			target, output, err := cfg.RenderGithubWorkflow("examples/example.config", fixed, tmpl, dir, "test")
+			require.NoError(t, err)
+			m, err := measureWorkflowBudget(target, "examples/example.config", output)
+			require.NoError(t, err)
+			var largest int
+			for _, v := range m {
+				if v.metric == "run characters (CRLF allowance)" {
+					largest = max(largest, v.size)
+				}
+			}
+			t.Logf("largest decoded run: %d characters (CRLF allowance)", largest)
+			err = cfg.GenerateGithubWorkflow("examples/example.config", fixed, tmpl, dir, "test")
+			if tc.name == "native" {
+				require.LessOrEqual(t, largest, workflowRunHard)
+			}
+			if largest > workflowRunHard {
+				require.ErrorContains(t, err, "Process each release")
+				require.ErrorContains(t, err, fmt.Sprintf("%d exceeds hard budget 18000", largest))
+				_, err = os.Stat(target)
+				require.ErrorIs(t, err, os.ErrNotExist)
+			} else {
+				require.NoError(t, err)
+				actual, err := os.ReadFile(target)
+				require.NoError(t, err)
+				require.Equal(t, output, actual)
+			}
+		})
+	}
+}
