@@ -115,6 +115,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_ENV"
 
       - name: Update ebuild
+        id: process_releases
         env:
           DESCRIPTION: [[ .Description | quoteStr ]]
           HOMEPAGE: [[ .Homepage | quoteStr ]]
@@ -122,6 +123,7 @@ jobs:
           KEYWORDS: [[ if .MaskedKeywords ]][[ .MaskedKeywords | quoteStr ]][[ else ]]"~amd64"[[ end ]]
         run: |
           ebuild_dir="./${{ env.ecn }}/${{ env.epn }}"
+[[- template "generation_failure" . ]]
           mkdir -p "$ebuild_dir"
           metadata_file="${ebuild_dir}/metadata.xml"
           g2 metadata [[ .G2MetadataArgs ]] "$metadata_file"
@@ -146,8 +148,9 @@ jobs:
 [[- if not .UpstreamOnly ]]
               echo 'RESTRICT="strip"'
 [[- end ]]
-              src_uri_val="${appimage_url} -> \\${P}.${appimage_extension}"
+              src_uri_val="${appimage_url} -> \${P}.${appimage_extension}"
               emit_metadata_field "SRC_URI" "$src_uri_val"
+              emit_metadata_field "appimage_extension" "$appimage_extension"
 [[- if .UpstreamOnly ]]
 [[- template "fetch_policy" (dict "Strip" true) ]]
 [[- end ]]
@@ -219,11 +222,14 @@ jobs:
 
 [[- template "ebuild_revision_and_manifest" (dict "WorkaroundCheckAssetSize" $.WorkaroundCheckAssetSize "ExitOnMatch" true "ExternalResources" (list (dict "ReleaseFilename" (printf "${P}.%s" "${appimage_extension}"))) "DownloadBaseUrl" "$appimage_url" ) ]]
 
-            g2 manifest upsert-from-url "$appimage_url" "${{ env.epn }}-${version}.${appimage_extension}" "${ebuild_dir}/Manifest"
+            if ! g2 manifest upsert-from-url "$appimage_url" "${{ env.epn }}-${version}.${appimage_extension}" "${ebuild_dir}/Manifest"; then
+              echo "FAILED_RELEASE_ASSET: Manifest generation failed for $version" >&2
+              exit 1
+            fi
 [[ if .CustomBuildSteps ]]
             [[ .CustomBuildSteps ]]
 [[ end ]]
-            echo "generated_tag=${version}" >> $GITHUB_OUTPUT
+            echo "generated_tag=${version}" >> "$generation_backup/outputs"
 
       - name: Deduplicate ebuilds
         run: |
@@ -269,12 +275,12 @@ jobs:
 [[- end ]]
 
       - name: Generate md5-cache
-        if: steps.find_appimage.outputs.version
+        if: steps.process_releases.outputs.generated_tag
         run: |
 [[- template "generate_md5_cache" . ]]
 
       - name: Lint output
-        if: steps.find_appimage.outputs.version
+        if: steps.process_releases.outputs.generated_tag
         uses: arran4/g2-action@v1.2
         with:
           mode: 'run'

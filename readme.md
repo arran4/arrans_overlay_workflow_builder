@@ -169,6 +169,21 @@ or enable retries for independent concurrent updates in the package configuratio
 See [Package publication](doc/package-publication.md) for the directives,
 credentials and conflict behaviour.
 
+
+### Release selection and generation failures
+
+A required release asset that cannot be downloaded, verified or added to the
+Manifest fails the updater (`FAILED_RELEASE_ASSET`). An invalid candidate or
+other failed G2 install also fails (`FAILED_CANDIDATE`). The generation step
+restores the package directory to its original state on failure and does not
+emit a successful generation output, so later publication cannot run.
+
+Matching existing recipes report `NO_CHANGE`. A tag rejected by the configured
+version prefix or Gentoo version regular expression reports
+`SKIPPED_UNSUPPORTED_RELEASE`; candidates superseded by a newer selected release
+report `SKIPPED_SUPERSEDED_RELEASE`. These are successful selection outcomes,
+not a way to ignore missing assets of a matching release.
+
 ## Configuration Variables
 
 When defining URLs or filenames in directives like `Binary`, `Custom Download URL`, or `DownloadBaseUrl`, you can use the following variables, which the generator will automatically replace with appropriate bash variables during workflow generation:

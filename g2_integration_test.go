@@ -194,7 +194,9 @@ func TestRealG2_GithubBinary(t *testing.T) {
 	tarData386 := createTarGzFixture(t, []string{"mytool", "README.md", "LICENSE"})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "3.0.0") && strings.Contains(r.URL.Path, "386") {
+		if (strings.Contains(r.URL.Path, "3.0.0") && strings.Contains(r.URL.Path, "amd64")) ||
+			(strings.Contains(r.URL.Path, "4.0.0") && strings.Contains(r.URL.Path, "arm64")) ||
+			strings.Contains(r.URL.Path, "5.0.0") {
 			http.NotFound(w, r)
 			return
 		}
@@ -360,7 +362,7 @@ Symlink mytool => mytool-alias
 	// The actual generated release loop must preserve prior versions and their
 	// DIST ownership, skip an unchanged recipe, and never leave a partially
 	// downloaded Manifest behind when a new asset is unavailable.
-	runReleaseLoop := func(tags, description string) string {
+	runReleaseLoop := func(tags, description, expectedFailure string) string {
 		t.Helper()
 		require.NoError(t, os.WriteFile(ghMock, []byte("#!/bin/sh\nprintf '%s\\n' "+tags+"\n"), 0755))
 		require.NoError(t, os.WriteFile(githubOutput, nil, 0644))
@@ -377,28 +379,76 @@ Symlink mytool => mytool-alias
 			}
 		}
 		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "release loop: %s", out)
+		if expectedFailure != "" {
+			require.Error(t, err, "release loop unexpectedly green: %s", out)
+			require.Contains(t, string(out), expectedFailure)
+		} else {
+			require.NoError(t, err, "release loop: %s", out)
+		}
 		bytes, err := os.ReadFile(githubOutput)
 		require.NoError(t, err)
 		return string(bytes)
 	}
-	require.Equal(t, "generated_tag=v2.0.0_rc1\ngenerated_tag=v2.0.0\n", runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool"))
+	require.Equal(t, "generated_tag=v2.0.0_rc1\ngenerated_tag=v2.0.0\n", runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool", ""))
 	before, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.Equal(t, 9, strings.Count(string(before), "DIST "))
 	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0_rc1.ebuild"))
 	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0.ebuild"))
-	require.Empty(t, runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool"))
-	require.Equal(t, "generated_tag=v2.0.0\n", runReleaseLoop("v2.0.0", "Changed developer description"))
+	require.Empty(t, runReleaseLoop("v2.0.0_rc1 v2.0.0", "Fast developer utility tool", ""))
+	require.Equal(t, "generated_tag=v2.0.0\n", runReleaseLoop("v2.0.0", "Changed developer description", ""))
 	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-2.0.0-r1.ebuild"))
 	after, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	require.Empty(t, runReleaseLoop("v3.0.0", "Changed developer description"))
+	// An unchanged revision can still repair a missing Manifest record. Only
+	// G2's overall unchanged status (not revision action) means no publication.
+	lines := strings.Split(string(after), "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "DIST mytool-bin-2.0.0-mytool-v2.0.0-linux-amd64.tar.gz ") {
+			lines = append(lines[:i], lines[i+1:]...)
+			break
+		}
+	}
+	require.NoError(t, os.WriteFile(manifestPath, []byte(strings.Join(lines, "\n")), 0644))
+	require.Equal(t, "generated_tag=v2.0.0\n", runReleaseLoop("v2.0.0", "Changed developer description", ""))
+	repaired, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	require.Equal(t, before, repaired)
+	packageBefore := snapshotGeneratedPackage(t, pkgDir)
+	for _, tags := range []string{"v3.0.0", "v4.0.0", "v5.0.0", "v6.0.0_rc1 v5.0.0"} {
+		require.Empty(t, runReleaseLoop(tags, "Changed developer description", "FAILED_RELEASE_ASSET:"))
+		require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
+	}
+	// Required candidate lint errors are not equivalent to unsupported releases.
+	newsDir := filepath.Join(overlayDir, "metadata", "news", "2026-01-01-long-title")
+	require.NoError(t, os.MkdirAll(newsDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(newsDir, "2026-01-01-long-title.en.txt"), []byte("Title: This Title Is Much Longer Than Fifty Characters So It Should Fail\nAuthor: Test User <test@example.org>\nPosted: 2026-01-01\nRevision: 1\nNews-Item-Format: 2.0\n\nThis is the body.\n"), 0644))
+	require.Empty(t, runReleaseLoop("v6.0.0", "Changed developer description", "Title exceeds maximum length of 50 characters"))
+	require.NoError(t, os.RemoveAll(newsDir))
+	require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
+	require.Empty(t, runReleaseLoop("nightly vnot-a-version", "Changed developer description", ""))
+	require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
 	missing, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	require.Equal(t, before, missing)
 	require.NoFileExists(t, filepath.Join(pkgDir, "mytool-bin-3.0.0.ebuild"))
+}
+
+func snapshotGeneratedPackage(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	result := make(map[string]string)
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err == nil {
+			result[path] = string(data)
+		}
+		return err
+	}))
+	return result
 }
 
 // TestRealG2_WebBinary tests ebuild generation and validation with real g2
@@ -410,6 +460,10 @@ func TestRealG2_WebBinary(t *testing.T) {
 
 	tarData := createTarGzFixture(t, []string{"webtool"})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "2.2.0") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/gzip")
 		_, _ = w.Write(tarData)
 	}))
@@ -504,6 +558,7 @@ Binary amd64=>webtool-${VERSION}-linux-x86_64.tar.gz > webtool > webtool
 	lintStr := string(lintOut)
 	require.NoError(t, err, "real g2 lint must pass cleanly: %s", lintStr)
 	require.NotContains(t, lintStr, "[Error]")
+	verifyFailedReleaseRestores(t, pkgDir, githubOutput, cmd, strings.ReplaceAll(cmd.Args[2], "2.1.0", "2.2.0"))
 }
 
 // TestRealG2_GithubAppImage tests ebuild generation and validation with real g2
@@ -516,6 +571,10 @@ func TestRealG2_GithubAppImage(t *testing.T) {
 	// Fixture server for AppImage download
 	appImageData := []byte("#!/bin/sh\necho 'AppImage mock'\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "v1.6.0") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(appImageData)
 	}))
@@ -617,6 +676,8 @@ DesktopFile myapp.desktop
 	lintStr := string(lintOut)
 	require.NoError(t, err, "real g2 lint must pass: %s", lintStr)
 	require.NotContains(t, lintStr, "[Error]")
+	require.NoError(t, os.WriteFile(ghMock, []byte("#!/bin/sh\necho 'v1.6.0'\n"), 0755))
+	verifyFailedReleaseRestores(t, pkgDir, githubOutput, cmd, cmd.Args[2])
 }
 
 // TestRealG2_GithubCmake tests ebuild generation and validation with real g2
@@ -628,6 +689,10 @@ func TestRealG2_GithubCmake(t *testing.T) {
 
 	tarData := createTarGzFixture(t, []string{"CMakeLists.txt"})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "v3.1.0") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/gzip")
 		_, _ = w.Write(tarData)
 	}))
@@ -732,6 +797,24 @@ License Apache-2.0
 	lintStr := string(lintOut)
 	require.NoError(t, err, "real g2 lint must pass: %s", lintStr)
 	require.NotContains(t, lintStr, "[Error]")
+	require.NoError(t, os.WriteFile(ghMock, []byte("#!/bin/sh\necho 'v3.1.0'\n"), 0755))
+	verifyFailedReleaseRestores(t, pkgDir, githubOutput, cmd, cmd.Args[2])
+}
+
+// Re-run the generated process with a new matching tag whose required asset is missing.
+func verifyFailedReleaseRestores(t *testing.T, pkgDir, githubOutput string, original *exec.Cmd, script string) {
+	t.Helper()
+	before := snapshotGeneratedPackage(t, pkgDir)
+	require.NoError(t, os.WriteFile(githubOutput, nil, 0644))
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir, cmd.Env = original.Dir, original.Env
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err, "missing required release asset must fail: %s", out)
+	require.Contains(t, string(out), "FAILED_RELEASE_ASSET:")
+	output, err := os.ReadFile(githubOutput)
+	require.NoError(t, err)
+	require.Empty(t, output)
+	require.Equal(t, before, snapshotGeneratedPackage(t, pkgDir))
 }
 
 // Compare the real parser/cache output with shell-evaluated metadata, then check
@@ -2613,4 +2696,91 @@ Binary amd64=>mytool-${TAG}-linux-amd64.tar.gz > mytool > mytool
 	lintOut, err := lintCmd.CombinedOutput()
 	require.NoError(t, err, "real g2 lint must pass: %s", string(lintOut))
 	require.NotContains(t, string(lintOut), "[Error]")
+}
+
+// Web AppImage discovers its URL in a separate workflow step. Its publication
+// gate must use generation success, not the mere existence of a discovered URL.
+func TestRealG2_WebAppImageRequiredAsset(t *testing.T) {
+	verifyG2Available(t)
+	overlayDir, cleanup := setupHermeticG2Overlay(t)
+	defer cleanup()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "2.0.0") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("AppImage fixture"))
+	}))
+	defer server.Close()
+	config := fmt.Sprintf(`Type Web AppImage
+DownloadPageUrl https://example.org/downloads/
+CustomVersionSource echo 1.0.0
+CustomDownloadUrl %s/example-${version}.AppImage
+EbuildName example-appimage
+Category app-misc
+Description Example AppImage
+Homepage https://example.org/
+License MIT
+Binary amd64=>example-${VERSION}.AppImage > example.AppImage
+`, server.URL)
+	configs, err := ParseInputConfigReader(strings.NewReader(config))
+	require.NoError(t, err)
+	tmpls, err := ParseWorkflowTemplates()
+	require.NoError(t, err)
+	require.NoError(t, configs[0].GenerateGithubWorkflow("test.config", time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC), tmpls, overlayDir, "1.0.0"))
+	data, err := os.ReadFile(filepath.Join(overlayDir, "app-misc-example-appimage-update.yaml"))
+	require.NoError(t, err)
+	var workflow map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &workflow))
+	steps := workflow["jobs"].(map[string]any)["fetch-latest"].(map[string]any)["steps"].([]any)
+	var script string
+	var env map[string]any
+	for _, raw := range steps {
+		step := raw.(map[string]any)
+		if step["name"] == "Update ebuild" {
+			require.Equal(t, "process_releases", step["id"])
+			script = resolveWorkflowEnv(step["run"].(string), workflow)
+			env = step["env"].(map[string]any)
+		}
+		if step["name"] == "Commit and push changes" {
+			require.Equal(t, "steps.process_releases.outputs.generated_tag", step["if"])
+		}
+	}
+	require.NotEmpty(t, script)
+	githubOutput := filepath.Join(overlayDir, "github_output")
+	baseEnv := append(os.Environ(), "GITHUB_OUTPUT="+githubOutput, "RUNNER_TEMP="+overlayDir)
+	for k, v := range env {
+		baseEnv = append(baseEnv, fmt.Sprintf("%s=%v", k, v))
+	}
+	run := func(version string, wantError bool) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(githubOutput, nil, 0644))
+		cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+script)
+		cmd.Dir = overlayDir
+		cmd.Env = append(append([]string{}, baseEnv...), "version="+version, "appimage_extension=AppImage", "appimage_url="+server.URL+"/example-"+version+".AppImage")
+		out, err := cmd.CombinedOutput()
+		if wantError {
+			require.Error(t, err, "%s", out)
+			require.Contains(t, string(out), "FAILED_RELEASE_ASSET:")
+		} else {
+			require.NoError(t, err, "%s", out)
+		}
+		result, err := os.ReadFile(githubOutput)
+		require.NoError(t, err)
+		if wantError {
+			require.Empty(t, result)
+		}
+	}
+	run("1.0.0", false)
+	result, err := os.ReadFile(githubOutput)
+	require.NoError(t, err)
+	require.Equal(t, "generated_tag=1.0.0\n", string(result))
+	pkgDir := filepath.Join(overlayDir, "app-misc", "example-appimage")
+	before := snapshotGeneratedPackage(t, pkgDir)
+	run("1.0.0", false)
+	result, err = os.ReadFile(githubOutput)
+	require.NoError(t, err)
+	require.Empty(t, result)
+	run("2.0.0", true)
+	require.Equal(t, before, snapshotGeneratedPackage(t, pkgDir))
 }

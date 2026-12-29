@@ -9,19 +9,11 @@
           printf 'base=%s\nbranch=%s\n' "$base" "$branch" >> "$GITHUB_OUTPUT"
 [[- end ]]
 [[ define "commit_and_push" ]]      - name: Commit and push changes
-        [[- if eq .Type "Web AppImage" ]]
-        if: steps.find_appimage.outputs.version
-        [[- else ]]
         if: steps.process_releases.outputs.generated_tag
-        [[- end ]]
         env:
           G2_PUBLICATION_BASE: ${{ steps.publication_base.outputs.base }}
           G2_PUBLICATION_BRANCH: ${{ steps.publication_base.outputs.branch }}
-          [[- if eq .Type "Web AppImage" ]]
-          G2_PUBLICATION_RELEASE: ${{ steps.find_appimage.outputs.version }}
-          [[- else ]]
           G2_PUBLICATION_RELEASE: ${{ steps.process_releases.outputs.generated_tag }}
-          [[- end ]]
           [[- if eq .PublicationGitBackend "go-git" ]]
           G2_PUBLICATION_TOKEN: ${{ github.token }}
           [[- end ]]
