@@ -420,13 +420,22 @@ Symlink mytool => mytool-alias
 		require.Empty(t, runReleaseLoop(tags, "Changed developer description", "FAILED_RELEASE_ASSET:"))
 		require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
 	}
-	// Required candidate lint errors are not equivalent to unsupported releases.
+	// A package-specific validation error must fail closed without losing prior work.
+	validLicense := stepEnv["LICENSE"]
+	stepEnv["LICENSE"] = ""
+	require.Empty(t, runReleaseLoop("v6.0.0", "Changed developer description", "does not specify LICENSE"))
+	stepEnv["LICENSE"] = validLicense
+	require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
+	// G2 scopes candidate validation to the selected package; unrelated NEWS must not block it.
 	newsDir := filepath.Join(overlayDir, "metadata", "news", "2026-01-01-long-title")
 	require.NoError(t, os.MkdirAll(newsDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(newsDir, "2026-01-01-long-title.en.txt"), []byte("Title: This Title Is Much Longer Than Fifty Characters So It Should Fail\nAuthor: Test User <test@example.org>\nPosted: 2026-01-01\nRevision: 1\nNews-Item-Format: 2.0\n\nThis is the body.\n"), 0644))
-	require.Empty(t, runReleaseLoop("v6.0.0", "Changed developer description", "Title exceeds maximum length of 50 characters"))
+	require.Equal(t, "generated_tag=v6.0.0\n", runReleaseLoop("v6.0.0", "Changed developer description", ""))
+	require.FileExists(t, filepath.Join(pkgDir, "mytool-bin-6.0.0.ebuild"))
 	require.NoError(t, os.RemoveAll(newsDir))
-	require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
+	packageBefore = snapshotGeneratedPackage(t, pkgDir)
+	before, err = os.ReadFile(manifestPath)
+	require.NoError(t, err)
 	require.Empty(t, runReleaseLoop("nightly vnot-a-version", "Changed developer description", ""))
 	require.Equal(t, packageBefore, snapshotGeneratedPackage(t, pkgDir))
 	missing, err := os.ReadFile(manifestPath)
