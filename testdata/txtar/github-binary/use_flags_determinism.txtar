@@ -201,6 +201,10 @@ jobs:
                     local current_line=""
                     local pending_after_space=""
                     for tok in "${tokens[@]}"; do
+                        if [ $((${#current_line} + ${#pending_after_space} + ${#tok})) -gt $max_chunk ] && [ -n "$current_line" ]; then
+                            printf "%s%s\"\n" "$prefix" "$current_line"
+                            current_line=""
+                        fi
                         if [ $((${#current_line} + ${#pending_after_space} + ${#tok})) -le $max_chunk ]; then
                             if [ "$tok" = " " ]; then
                                 current_line="${current_line}${pending_after_space} "
@@ -208,58 +212,22 @@ jobs:
                             else
                                 pending_after_space="${pending_after_space}${tok}"
                             fi
-                        else
-                            if [ -n "$current_line" ]; then
-                                printf "%s%s\"\n" "$prefix" "$current_line"
-                                current_line=""
-                                if [ $((${#pending_after_space} + ${#tok})) -le $max_chunk ]; then
-                                    if [ "$tok" = " " ]; then
-                                        current_line="${pending_after_space} "
-                                        pending_after_space=""
-                                    else
-                                        pending_after_space="${pending_after_space}${tok}"
-                                    fi
-                                else
-                                    if [ "$label" = "SRC_URI" ]; then
-                                        if [ "$tok" = " " ]; then
-                                            printf "%s%s \"\n" "$prefix" "$pending_after_space"
-                                            pending_after_space=""
-                                            current_line=""
-                                        else
-                                            pending_after_space="${pending_after_space}${tok}"
-                                        fi
-                                    else
-                                        if [ -n "$pending_after_space" ]; then
-                                            printf "%s%s\"\n" "$prefix" "$pending_after_space"
-                                        fi
-                                        if [ "$tok" = " " ]; then
-                                            current_line=" "
-                                            pending_after_space=""
-                                        else
-                                            pending_after_space="$tok"
-                                        fi
-                                    fi
-                                fi
+                        elif [ "$label" = "SRC_URI" ]; then
+                            if [ "$tok" = " " ]; then
+                                printf "%s%s \"\n" "$prefix" "$pending_after_space"
+                                pending_after_space=""
                             else
-                                if [ "$label" = "SRC_URI" ]; then
-                                    if [ "$tok" = " " ]; then
-                                        printf "%s%s \"\n" "$prefix" "$pending_after_space"
-                                        pending_after_space=""
-                                        current_line=""
-                                    else
-                                        pending_after_space="${pending_after_space}${tok}"
-                                    fi
-                                else
-                                    if [ -n "$pending_after_space" ]; then
-                                        printf "%s%s\"\n" "$prefix" "$pending_after_space"
-                                    fi
-                                    if [ "$tok" = " " ]; then
-                                        current_line=" "
-                                        pending_after_space=""
-                                    else
-                                        pending_after_space="$tok"
-                                    fi
-                                fi
+                                pending_after_space="${pending_after_space}${tok}"
+                            fi
+                        else
+                            if [ -n "$pending_after_space" ]; then
+                                printf "%s%s\"\n" "$prefix" "$pending_after_space"
+                            fi
+                            if [ "$tok" = " " ]; then
+                                current_line=" "
+                                pending_after_space=""
+                            else
+                                pending_after_space="$tok"
                             fi
                         fi
                     done
