@@ -4,7 +4,9 @@
 
                 emit_provenance_field() {
                     local label=$1
-                    local value=$2
+                    local value="${2//$'\r'/ }"
+                    value="${value//$'\n'/ }"
+                    value="${value//$'\t'/ }"
                     local prefix="#   ${label}: "
                     local continuation
                     local width
@@ -25,7 +27,16 @@
                     done
                 }
                 echo '# Generated via:'
-                emit_provenance_field "repository" "${{ github.server_url }}/${{ github.repository }}"
-                emit_provenance_field "commit" "${{ github.sha }}"
-                emit_provenance_field "workflow" ".github/workflows/${{ env.workflow_filename }}"
+                emit_provenance_field "generator" [[ .GeneratorRepository | shell_single_quote ]]
+                emit_provenance_field "generator-version" [[ .GeneratorVersion | shell_single_quote ]]
+                emit_provenance_field "generator-commit" [[ .GeneratorRevision | shell_single_quote ]]
+[[- if .SourceRepository ]]
+                emit_provenance_field "source-repository" [[ .SourceRepository | shell_single_quote ]]
+[[- else ]]
+                emit_provenance_field "source-origin" [[ .SourceOrigin | shell_single_quote ]]
+[[- end ]]
+                emit_provenance_field "source-release" "${tag:-${version:-unknown}}"
+                emit_provenance_field "overlay-repository" "${{ github.server_url }}/${{ github.repository }}"
+                emit_provenance_field "overlay-commit" "${{ github.sha }}"
+                emit_provenance_field "overlay-workflow" ".github/workflows/${{ env.workflow_filename }}"
 [[ end ]]

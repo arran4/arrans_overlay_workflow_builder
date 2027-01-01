@@ -38,7 +38,7 @@ Binary arm64=>test-${TAG}-linux-arm64-very-long-asset-name > test > test
 	err = configs[0].GenerateGithubWorkflow(
 		"test.config",
 		time.Date(2026, 8, 13, 0, 0, 0, 0, time.UTC),
-		tmpls, tempDir, "1.0.0",
+		tmpls, tempDir, "1.0.0", OptGeneratorCommit(strings.Repeat("a", 40)),
 	)
 	require.NoError(t, err)
 
@@ -67,9 +67,9 @@ Binary arm64=>test-${TAG}-linux-arm64-very-long-asset-name > test > test
 	longSHA := strings.Repeat("0123456789", 15)
 	longWorkflow := "very-long-" + strings.Repeat("workflow", 14) + ".yaml"
 	expected := map[string]string{
-		"repository": "https://github.com/" + longRepo,
-		"commit":     longSHA,
-		"workflow":   ".github/workflows/" + longWorkflow,
+		"overlay-repository": "https://github.com/" + longRepo,
+		"overlay-commit":     longSHA,
+		"overlay-workflow":   ".github/workflows/" + longWorkflow,
 	}
 
 	// Substitute the real workflow expressions before resolving the other
@@ -93,6 +93,12 @@ Binary arm64=>test-${TAG}-linux-arm64-very-long-asset-name > test > test
 	ebuild, err := os.ReadFile(filepath.Join(tempDir, "app-admin", "test-bin", "test-bin-1.0.0.ebuild"))
 	require.NoError(t, err)
 	lines := strings.Split(string(ebuild), "\n")
+	require.Contains(t, string(yamlData), "# Generator commit: "+strings.Repeat("a", 40))
+	require.Contains(t, string(ebuild), "#   generator: "+generatorRepository)
+	require.Contains(t, string(ebuild), "#   generator-version: 1.0.0")
+	require.Contains(t, string(ebuild), "#   generator-commit: "+strings.Repeat("a", 40))
+	require.Contains(t, string(ebuild), "#   source-repository: https://github.com/test/test")
+	require.Contains(t, string(ebuild), "#   source-release: v1.0.0")
 
 	for label, want := range expected {
 		prefix := "#   " + label + ": "
@@ -130,4 +136,31 @@ Binary arm64=>test-${TAG}-linux-arm64-very-long-asset-name > test > test
 		}
 	}
 	require.True(t, inProvenance, "generated ebuild has no provenance section")
+}
+
+// A configured web URL is attribution, not a credential transport.
+func TestGeneratorLineageSourceIdentity(t *testing.T) {
+	base := &GenerateGithubWorkflowBase{
+		InputConfig: &InputConfig{
+			Type:            "Web Binary",
+			DownloadBaseUrl: "https://example.org/private/path?token=secret#fragment",
+		},
+		Version: "v0.1.54",
+	}
+	require.Equal(t, "https://example.org", base.SourceOrigin())
+	require.Empty(t, base.SourceRepository())
+	require.Equal(t, "v0.1.54", base.GeneratorVersion())
+	require.Equal(t, "unknown", base.GeneratorRevision())
+	base.GeneratorCommit = strings.Repeat("A", 40)
+	require.Equal(t, strings.Repeat("a", 40), base.GeneratorRevision())
+	base.GeneratorCommit = "none"
+	require.Equal(t, "unknown", base.GeneratorRevision())
+	base.Version = "bad\nversion"
+	require.Equal(t, "unknown", base.GeneratorVersion())
+	base.DownloadBaseUrl = "https://user:secret@example.org"
+	require.Equal(t, "unknown", base.SourceOrigin())
+	base.Type = "Github Binary Release"
+	base.GithubOwner, base.GithubRepo = "arran4", "git-tag-inc"
+	require.Equal(t, "https://github.com/arran4/git-tag-inc", base.SourceRepository())
+	require.Empty(t, base.SourceOrigin())
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/stoewer/go-strcase"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -486,12 +487,23 @@ type OptSourceLicense string
 type OptGeneratedEbuildGentooAuthors bool
 type OptGeneratedEbuildSourceLicense string
 
+// OptGeneratorCommit records the generator binary's immutable source revision,
+// not the downstream overlay or upstream package commit.
+type OptGeneratorCommit string
+
+const generatorRepository = "https://github.com/arran4/arrans_overlay_workflow_builder"
+
+var provenanceRevision = regexp.MustCompile(`^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$`)
+var provenanceVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}$`)
+var provenanceRepoComponent = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
 type GenerateGithubWorkflowBase struct {
 	*InputConfig
-	Version    string
-	Now        time.Time
-	ConfigFile string
-	Schedule   string
+	Version         string
+	GeneratorCommit string
+	Now             time.Time
+	ConfigFile      string
+	Schedule        string
 
 	GlobalUpstreamOnly          bool
 	GlobalGenerateMd5Cache      bool
@@ -501,6 +513,49 @@ type GenerateGithubWorkflowBase struct {
 	GentooAuthors               bool
 	SourceLicense               string
 	HasExplicitSourceLicense    bool
+}
+
+func (b *GenerateGithubWorkflowBase) GeneratorRepository() string { return generatorRepository }
+
+func (b *GenerateGithubWorkflowBase) GeneratorVersion() string {
+	if provenanceVersion.MatchString(b.Version) {
+		return b.Version
+	}
+	return "unknown"
+}
+func (b *GenerateGithubWorkflowBase) GeneratorRevision() string {
+	if provenanceRevision.MatchString(b.GeneratorCommit) {
+		return strings.ToLower(b.GeneratorCommit)
+	}
+	return "unknown"
+}
+
+// Github releases have a stable repository identity. For generic web inputs
+// keep only the configured origin: full URLs may contain signed/user-specific
+// path components, query parameters, or embedded credentials.
+func (b *GenerateGithubWorkflowBase) SourceRepository() string {
+	if strings.HasPrefix(b.Type, "Github ") &&
+		provenanceRepoComponent.MatchString(b.GithubOwner) &&
+		provenanceRepoComponent.MatchString(b.GithubRepo) &&
+		b.GithubOwner != "." && b.GithubOwner != ".." &&
+		b.GithubRepo != "." && b.GithubRepo != ".." {
+		return "https://github.com/" + b.GithubOwner + "/" + b.GithubRepo
+	}
+	return ""
+}
+func (b *GenerateGithubWorkflowBase) SourceOrigin() string {
+	if b.SourceRepository() != "" {
+		return ""
+	}
+	for _, candidate := range []string{b.DownloadPageUrl, b.DownloadBaseUrl, b.DownloadRedirect} {
+		u, err := url.Parse(candidate)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+			u.User != nil || strings.ContainsAny(u.Host, "\r\n\t$'\"") {
+			continue
+		}
+		return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	}
+	return "unknown"
 }
 
 func (b *GenerateGithubWorkflowBase) GetOverlayRepoName() string {
@@ -638,6 +693,8 @@ func (ic *InputConfig) RenderGithubWorkflow(file string, now time.Time, template
 	}
 	for _, opt := range ops {
 		switch o := opt.(type) {
+		case OptGeneratorCommit:
+			base.GeneratorCommit = string(o)
 		case OptUpstreamOnly:
 			base.GlobalUpstreamOnly = bool(o)
 		case OptGenerateMd5Cache:
