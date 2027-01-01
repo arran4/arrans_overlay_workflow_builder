@@ -166,57 +166,63 @@ jobs:
                             i=$((i + 1))
                         fi
                     done
-                    # KEYWORDS is strictly required by Gentoo QA policy (PG0101/PG0106)
-                    # to be defined at most once and never appended to.
-                    if [ "$label" = "KEYWORDS" ]; then
-                        local full_kw=""
-                        for tok in "${tokens[@]}"; do
-                            full_kw="${full_kw}${tok}"
-                        done
-                        printf '%s="%s"\n' "$label" "$full_kw"
+                    local escaped=""
+                    for tok in "${tokens[@]}"; do
+                        escaped+="$tok"
+                    done
+                    # Prose and scalar values must retain their exact bytes.
+                    # A long DESCRIPTION is preferable to artificial Bash concatenation.
+                    case "$label" in
+                        HOMEPAGE|SRC_URI|LICENSE|KEYWORDS|IUSE|REQUIRED_USE|DEPEND|RDEPEND|BDEPEND|PDEPEND|IDEPEND)
+                            ;;
+                        *)
+                            printf '%s="%s"\n' "$label" "$escaped"
+                            return 0
+                            ;;
+                    esac
+                    # These fields use whitespace-delimited Gentoo grammar. Only
+                    # wrap complete tokens, never split a URI or expansion.
+                    local -a words=()
+                    IFS=$' \t\n' read -r -a words <<< "$escaped"
+                    local IFS=' '
+                    local logical="${words[*]}"
+                    if (( ${#label} + ${#logical} + 3 <= 80 )); then
+                        printf '%s="%s"\n' "$label" "$logical"
                         return 0
                     fi
-                    local prefix="${label}+=\""
-                    local max_chunk=$((80 - ${#prefix} - 1))
-                    echo "${label}=\"\""
-                    [ -z "$value" ] && return 0
-                    local current_line=""
-                    local pending_after_space=""
-                    for tok in "${tokens[@]}"; do
-                        if [ $((${#current_line} + ${#pending_after_space} + ${#tok})) -gt $max_chunk ] && [ -n "$current_line" ]; then
-                            printf "%s%s\"\n" "$prefix" "$current_line"
-                            current_line=""
+                    printf '%s="\n' "$label"
+                    local depth=1
+                    local line="" indent=$'\t' word next
+                    for ((i=0; i<${#words[@]}; i++)); do
+                        word="${words[i]}"
+                        next="${words[i+1]:-}"
+                        if [ "$word" = ")" ]; then
+                            if [ -n "$line" ]; then printf '%s%s\n' "$indent" "$line"; line=""; fi
+                            if (( depth > 1 )); then depth=$((depth-1)); indent="${indent%$'\t'}"; fi
+                            printf '%s)\n' "$indent"
+                            continue
                         fi
-                        if [ $((${#current_line} + ${#pending_after_space} + ${#tok})) -le $max_chunk ]; then
-                            if [ "$tok" = " " ]; then
-                                current_line="${current_line}${pending_after_space} "
-                                pending_after_space=""
-                            else
-                                pending_after_space="${pending_after_space}${tok}"
-                            fi
-                        elif [ "$label" = "SRC_URI" ]; then
-                            if [ "$tok" = " " ]; then
-                                printf "%s%s \"\n" "$prefix" "$pending_after_space"
-                                pending_after_space=""
-                            else
-                                pending_after_space="${pending_after_space}${tok}"
-                            fi
-                        else
-                            if [ -n "$pending_after_space" ]; then
-                                printf "%s%s\"\n" "$prefix" "$pending_after_space"
-                            fi
-                            if [ "$tok" = " " ]; then
-                                current_line=" "
-                                pending_after_space=""
-                            else
-                                pending_after_space="$tok"
-                            fi
+                        if [ "$word" = "(" ] || [ "$next" = "(" ]; then
+                            if [ -n "$line" ]; then printf '%s%s\n' "$indent" "$line"; line=""; fi
+                            if [ "$word" != "(" ]; then word+=" ("; i=$((i+1)); fi
+                            printf '%s%s\n' "$indent" "$word"
+                            depth=$((depth+1)); indent+=$'\t'
+                            continue
                         fi
+                        # Keep the rename arrow with its target whenever it fits.
+                        if [ "$word" = "->" ] && [ -n "$next" ] && (( depth*4 + ${#next} + 3 <= 80 )); then
+                            word+=" $next"; i=$((i+1))
+                        fi
+                        if [ -n "$line" ] && (( depth*4 + ${#line} + 1 + ${#word} > 80 )); then
+                            printf '%s%s\n' "$indent" "$line"
+                            line=""
+                        fi
+                        if [ -n "$line" ]; then line+=" "; fi
+                        line+="$word"
                     done
-                    local final="${current_line}${pending_after_space}"
-                    if [ -n "$final" ]; then
-                        printf "%s%s\"\n" "$prefix" "$final"
-                    fi
+                    if [ -n "$line" ]; then printf '%s%s\n' "$indent" "$line"; fi
+                    printf '"\n'
+
                 }
                 emit_ebuild_assignment() {
                     emit_metadata_field "$@"

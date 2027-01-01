@@ -327,23 +327,23 @@ SourceLicense Apache-2.0
 				require.Equal(t, "# Copyright 2026 Gentoo Authors", lines[0])
 				require.Equal(t, "# SPDX-License-Identifier: GPL-2.0-only", lines[1])
 				require.NotContains(t, contentStr, "Distributed under the terms of the GNU General Public License v2")
-				require.Contains(t, contentStr, "LICENSE=\"\"\nLICENSE+=\"Proprietary\"")
+				require.Contains(t, contentStr, "LICENSE=\"Proprietary\"")
 			case "Web Binary":
 				require.Equal(t, "# Copyright 2026 Gentoo Authors", lines[0])
 				require.Equal(t, "# Distributed under the terms of the GNU General Public License v2", lines[1])
-				require.Contains(t, contentStr, "LICENSE=\"\"\nLICENSE+=\"Apache-2.0\"")
+				require.Contains(t, contentStr, "LICENSE=\"Apache-2.0\"")
 			case "Github AppImage Release":
 				require.Equal(t, "# SPDX-License-Identifier: MIT", lines[0])
 				require.NotContains(t, contentStr, "Gentoo Authors")
-				require.Contains(t, contentStr, "LICENSE=\"\"\nLICENSE+=\"MIT\"")
+				require.Contains(t, contentStr, "LICENSE=\"MIT\"")
 			case "Web AppImage":
 				require.Equal(t, "# SPDX-License-Identifier: BSD-2-Clause", lines[0])
 				require.NotContains(t, contentStr, "Gentoo Authors")
-				require.Contains(t, contentStr, "LICENSE=\"\"\nLICENSE+=\"BSD-2-Clause\"")
+				require.Contains(t, contentStr, "LICENSE=\"BSD-2-Clause\"")
 			case "Github Cmake Release":
 				require.Equal(t, "# Copyright 2026 Gentoo Authors", lines[0])
 				require.Equal(t, "# SPDX-License-Identifier: Apache-2.0", lines[1])
-				require.Contains(t, contentStr, "LICENSE=\"\"\nLICENSE+=\"MIT\"")
+				require.Contains(t, contentStr, "LICENSE=\"MIT\"")
 			}
 		})
 	}
@@ -741,7 +741,7 @@ Binary amd64=>test-${TAG}-linux-amd64 > test > test
 			require.Equal(t, tc.wantFirstLine, lines[0], "first physical line of generated ebuild must match expected header")
 
 			contentStr := string(ebuildContent)
-			expectedLicenseAssignment := fmt.Sprintf("LICENSE=\"\"\nLICENSE+=\"%s\"", tc.wantLicense)
+			expectedLicenseAssignment := fmt.Sprintf("LICENSE=\"%s\"", tc.wantLicense)
 			require.Contains(t, contentStr, expectedLicenseAssignment, "package LICENSE must remain independent of header")
 		})
 	}
@@ -1256,7 +1256,7 @@ License MIT
 
 				// Ensure package LICENSE= in ebuild is preserved
 				contentStr := string(ebuildContent)
-				require.Contains(t, contentStr, fmt.Sprintf("LICENSE=\"\"\nLICENSE+=\"%s\"", configs[0].License))
+				require.Contains(t, contentStr, fmt.Sprintf("LICENSE=\"%s\"", configs[0].License))
 			})
 		}
 	}
