@@ -24,6 +24,7 @@ ProgramName loong64
 Binary amd64=>chezmoi_${VERSION}_linux_loong64.tar.gz > chezmoi > chezmoi
 -- expected.yaml --
 # Generated using: https://github.com/arran4/arrans_overlay_workflow_builder 1.0.0 Github Binary Release test.config 2026-07-12 00:00:00 +0000 UTC
+# Generator commit: unknown
 
 name: app-admin/chezmoi-bin update
 
@@ -255,7 +256,9 @@ jobs:
                 # Shell helper to wrap provenance fields at exactly 80 chars
                 emit_provenance_field() {
                     local label=$1
-                    local value=$2
+                    local value="${2//$'\r'/ }"
+                    value="${value//$'\n'/ }"
+                    value="${value//$'\t'/ }"
                     local prefix="#   ${label}: "
                     local continuation
                     local width
@@ -273,9 +276,14 @@ jobs:
                     done
                 }
                 echo '# Generated via:'
-                emit_provenance_field "repository" "${{ github.server_url }}/${{ github.repository }}"
-                emit_provenance_field "commit" "${{ github.sha }}"
-                emit_provenance_field "workflow" ".github/workflows/${{ env.workflow_filename }}"
+                emit_provenance_field "generator" 'https://github.com/arran4/arrans_overlay_workflow_builder'
+                emit_provenance_field "generator-version" '1.0.0'
+                emit_provenance_field "generator-commit" 'unknown'
+                emit_provenance_field "source-repository" 'https://github.com/twpayne/chezmoi'
+                emit_provenance_field "source-release" "${tag:-${version:-unknown}}"
+                emit_provenance_field "overlay-repository" "${{ github.server_url }}/${{ github.repository }}"
+                emit_provenance_field "overlay-commit" "${{ github.sha }}"
+                emit_provenance_field "overlay-workflow" ".github/workflows/${{ env.workflow_filename }}"
                 echo 'EAPI=8'
                 emit_metadata_field "DESCRIPTION" "$DESCRIPTION"
                 emit_metadata_field "HOMEPAGE" "$HOMEPAGE"

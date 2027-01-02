@@ -429,6 +429,21 @@ provenance comment's width) is explicitly disabled in these fixture lint runs;
 other source width assertions permit only a single indivisible SRC_URI URL
 that exceeds the available width, without exempting other text on the line.
 
+### Generated ebuild provenance
+
+Every generated ebuild keeps its source licensing header and records three
+separate identities: the workflow builder's repository, version and immutable
+generator commit; the upstream repository and selected release tag (for web
+inputs, the configured public origin and discovered release/version); and the
+overlay repository, workflow commit and workflow path that produced the candidate.
+The generator commit is taken from the released binary's build stamp, or a clean
+Go VCS build when available. Library callers may pass `OptGeneratorCommit`.
+An unavailable revision is explicitly `unknown`, not the overlay's commit.
+No job timestamp, resolved temporary/signed URL, query string or credentials
+are included in this provenance header. A web origin is not a claim about
+upstream source ownership or the exact downloaded asset; the ebuild's
+`SRC_URI` and Manifest establish the actual artifact identity.
+
 ### Metadata cache generation and master repository context
 
 Generated updater workflows include a `Generate md5-cache` step before `Lint output`.

@@ -6,6 +6,7 @@ import (
 	"github.com/arran4/arrans_overlay_workflow_builder"
 	"log"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -55,11 +56,38 @@ func isKnownCommand(s string) bool {
 	}
 }
 
+// GoReleaser stamps commit. A normal clean Go VCS build can provide the same
+// information even without release ldflags. Never claim a dirty tree's HEAD
+// as the exact generator source or infer a revision from the overlay.
+func generatorCommit() string {
+	if commit != "" && commit != "none" {
+		return commit
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	var rev string
+	clean := false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			clean = s.Value == "false"
+		}
+	}
+	if clean {
+		return rev
+	}
+	return ""
+}
+
 func main() {
 	fs := flag.NewFlagSet("", flag.ExitOnError)
 	config := &MainArgConfig{
 		Version: version,
-		Commit:  commit,
+		Commit:  generatorCommit(),
 		Date:    date,
 	}
 	var globalGenerateMd5Cache bool
@@ -355,7 +383,7 @@ func (mac *CmdGenerateArgConfig) cmdGenerateGithubWorkflows(args []string) error
 			return fmt.Errorf("input file argument missing")
 		}
 
-		var opts []any
+		opts := []any{arrans_overlay_workflow_builder.OptGeneratorCommit(config.Commit)}
 		opts = append(opts, arrans_overlay_workflow_builder.OptUpstreamOnly(*upstreamOnly))
 		if config.ForceDate != nil && *config.ForceDate != "" {
 			t, err := time.Parse("2006-01-02 15:04:05 -0700 MST", *config.ForceDate)
@@ -818,7 +846,7 @@ func (mac *CmdOneshotArgConfig) cmdOneshotGithubReleaseAppImage(args []string) e
 		if config.GithubUrl == nil || *config.GithubUrl == "" {
 			return fmt.Errorf("github URL to view is missing")
 		}
-		var opts []any
+		opts := []any{arrans_overlay_workflow_builder.OptGeneratorCommit(config.Commit)}
 		if config.GenerateMd5Cache {
 			opts = append(opts, arrans_overlay_workflow_builder.OptGenerateMd5Cache(true))
 		}
@@ -864,7 +892,7 @@ func (mac *CmdOneshotArgConfig) cmdOneshotGithubReleaseBinary(args []string) err
 		if config.GithubUrl == nil || *config.GithubUrl == "" {
 			return fmt.Errorf("github URL to view is missing")
 		}
-		var opts []any
+		opts := []any{arrans_overlay_workflow_builder.OptGeneratorCommit(config.Commit)}
 		if config.GenerateMd5Cache {
 			opts = append(opts, arrans_overlay_workflow_builder.OptGenerateMd5Cache(true))
 		}
@@ -908,7 +936,7 @@ func (mac *CmdOneshotArgConfig) cmdOneshotWebAppImage(args []string) error {
 		if config.PageUrl == nil || *config.PageUrl == "" {
 			return fmt.Errorf("url missing")
 		}
-		var opts []any
+		opts := []any{arrans_overlay_workflow_builder.OptGeneratorCommit(config.Commit)}
 		if config.GenerateMd5Cache {
 			opts = append(opts, arrans_overlay_workflow_builder.OptGenerateMd5Cache(true))
 		}
@@ -1023,7 +1051,7 @@ func (mac *CmdOneshotArgConfig) cmdOneshotGithubReleaseCmakeSource(args []string
 		if config.GithubUrl == nil || *config.GithubUrl == "" {
 			return fmt.Errorf("github URL to view is missing")
 		}
-		var opts []any
+		opts := []any{arrans_overlay_workflow_builder.OptGeneratorCommit(config.Commit)}
 		if config.GenerateMd5Cache {
 			opts = append(opts, arrans_overlay_workflow_builder.OptGenerateMd5Cache(true))
 		}
