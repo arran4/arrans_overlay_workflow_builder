@@ -426,8 +426,13 @@ compatibility, Portage metadata evaluation, or fetch/build/install validation.
 Package-license normalization remains #173; ebuild/Manifest publication remains
 #155. The MIT/SPDX source-header policy is preserved. PG0802 (the generated
 provenance comment's width) is explicitly disabled in these fixture lint runs;
-other source width assertions permit only a single indivisible SRC_URI URL
-that exceeds the available width, without exempting other text on the line.
+other source-width assertions require list expressions to wrap at token boundaries
+and allow only isolated indivisible tokens or complete long scalar descriptions
+to exceed the advisory 80 columns. A generated metadata field is assigned once:
+short fields use ordinary quoted assignments, long list expressions use a
+tab-indented multiline quoted value. Scalar bytes and whitespace-delimited
+list tokens retain their existing meaning; approved ebuild expansions remain
+intact. Tests compare actual Bash values, G2 cache and Manifest DIST names.
 
 ### Generated ebuild provenance
 

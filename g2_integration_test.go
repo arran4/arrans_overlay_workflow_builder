@@ -304,7 +304,7 @@ Symlink mytool => mytool-alias
 	require.True(t, strings.HasPrefix(ebuildContent, "# SPDX-License-Identifier: MIT\n"), "default source-header policy")
 	require.NotContains(t, ebuildContent, `KEYWORDS=""`)
 	require.NotContains(t, ebuildContent, `KEYWORDS+=`)
-	require.Contains(t, ebuildContent, `LICENSE+="MIT"`)
+	require.Contains(t, ebuildContent, `LICENSE="MIT"`)
 	require.Contains(t, ebuildContent, `SRC_URI=`)
 	require.Contains(t, ebuildContent, "${P}")
 	require.Contains(t, ebuildContent, "${DISTDIR}")
@@ -552,7 +552,7 @@ Binary amd64=>webtool-${VERSION}-linux-x86_64.tar.gz > webtool > webtool
 	ebuildContent := string(ebuildBytes)
 
 	require.Contains(t, ebuildContent, `KEYWORDS="~amd64"`)
-	require.Contains(t, ebuildContent, `LICENSE+="Apache-2.0"`)
+	require.Contains(t, ebuildContent, `LICENSE="Apache-2.0"`)
 
 	// Real g2 cache generate
 	cacheCmd := exec.Command("g2", "cache", "generate", "-repo", overlayDir, "app-admin/webtool-bin")
@@ -670,7 +670,7 @@ DesktopFile myapp.desktop
 	ebuildContent := string(ebuildBytes)
 
 	require.Contains(t, ebuildContent, `KEYWORDS="~amd64"`)
-	require.Contains(t, ebuildContent, `LICENSE+="AGPL-3"`)
+	require.Contains(t, ebuildContent, `LICENSE="AGPL-3"`)
 
 	// Real g2 cache generate
 	cacheCmd := exec.Command("g2", "cache", "generate", "-repo", overlayDir, "app-misc/myapp-appimage")
@@ -790,7 +790,7 @@ License Apache-2.0
 	ebuildContent := string(ebuildBytes)
 
 	require.Contains(t, ebuildContent, `KEYWORDS="~amd64"`)
-	require.Contains(t, ebuildContent, `LICENSE+="Apache-2.0"`)
+	require.Contains(t, ebuildContent, `LICENSE="Apache-2.0"`)
 	require.Contains(t, ebuildContent, `DEPEND=`)
 
 	// Real g2 cache generate
@@ -835,17 +835,12 @@ func verifyGeneratedG2Metadata(t *testing.T, overlayDir, ebuildPath string) {
 	ebuild, err := os.ReadFile(ebuildPath)
 	require.NoError(t, err)
 	lines := strings.Split(string(ebuild), "\n")
-	var keywordsAssignments int
-	for _, line := range lines {
-		if strings.HasPrefix(line, "KEYWORDS=") {
-			keywordsAssignments++
-		}
-		require.False(t, strings.HasPrefix(line, "KEYWORDS+="), "KEYWORDS must not be appended to")
-		if strings.HasPrefix(line, "SRC_URI=") || strings.HasPrefix(line, "SRC_URI+=") || strings.HasPrefix(line, "KEYWORDS=") {
-			assertIssue172Widths(t, []string{line})
-		}
+	// Check whole multiline assignments and scope width exceptions only to
+	// metadata. Cache and shell must agree on the complete tokens.
+	for _, name := range []string{"SRC_URI", "KEYWORDS", "LICENSE", "DESCRIPTION"} {
+		assertIssue172Widths(t, metadataAssignmentLines(t, lines, name))
 	}
-	require.Equal(t, 1, keywordsAssignments, "KEYWORDS must be defined exactly once")
+
 	packageName := filepath.Base(filepath.Dir(ebuildPath))
 	category := filepath.Base(filepath.Dir(filepath.Dir(ebuildPath)))
 	p := strings.TrimSuffix(filepath.Base(ebuildPath), ".ebuild")

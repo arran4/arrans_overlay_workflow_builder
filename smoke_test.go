@@ -230,55 +230,20 @@ Symlink test=>/usr/bin/test
 					// Assert 4: No overlong lines
 					// g2's IndentingWhitespaceLintRule: tabs=4 positions, limit=80
 					lines := strings.Split(string(ebuildContent), "\n")
-					for _, line := range lines {
-						if strings.HasPrefix(line, "# Generated via") || unavoidableSRCURIWidth(line) {
-							continue
-						}
-						pos := 0
-						for _, ch := range line {
-							if ch == '\t' {
-								pos += 4
-							} else {
-								pos += 1
-							}
-						}
-						if pos > 80 {
-							t.Errorf("Ebuild line too long (%d positions > 80): %s", pos, line)
-						}
-					}
+					assertIssue172Widths(t, lines)
 
 					// Assert 5: src_unpack paths correct
 					require.Contains(t, string(ebuildContent), "unpack \"${DISTDIR}/${P}-test-v1.0.0-linux-amd64-very-long-asset-name\"", "Ebuild missing correct src_unpack path for amd64")
 					require.Contains(t, string(ebuildContent), "unpack \"${DISTDIR}/${P}-test-v1.0.0-linux-arm64-very-long-asset-name\"", "Ebuild missing correct src_unpack path for arm64")
 
 					// Assert 6: Evaluate SRC_URI
-					// Extract the SRC_URI assignments
-					var srcURILines []string
-					for _, line := range lines {
-						if strings.HasPrefix(strings.TrimSpace(line), "SRC_URI=") || strings.HasPrefix(strings.TrimSpace(line), "SRC_URI+=") {
-							srcURILines = append(srcURILines, line)
-						}
-					}
-					srcURIScript := "P=test-bin\nPV=1.0.0\n" + strings.Join(srcURILines, "\n")
-					srcURIScript += "\nprintf '%s' \"$SRC_URI\""
-
-					cmd := exec.Command("bash", "-c", srcURIScript)
-					output, err := cmd.Output()
-					require.NoError(t, err, "Evaluating SRC_URI failed")
-
-					evaluatedSRC_URI := string(output)
-
-					// Assert no newlines/tabs in evaluated value
-					require.NotContains(t, evaluatedSRC_URI, "\n", "Evaluated SRC_URI contains physical newline")
-					require.NotContains(t, evaluatedSRC_URI, "\t", "Evaluated SRC_URI contains physical tab")
-					require.NotContains(t, evaluatedSRC_URI, "\\n", "Evaluated SRC_URI contains literal backslash+n")
-					require.NotContains(t, evaluatedSRC_URI, "\\t", "Evaluated SRC_URI contains literal backslash+t")
+					evaluatedSRC_URI := evalIssue172Field(t, lines, "SRC_URI", "P=test-bin\nPV=1.0.0")
 
 					// Assert logical value
 					expectedAmd64 := " amd64? (   https://github.com/test/test/releases/download/v1.0.0/test-v1.0.0-linux-amd64-very-long-asset-name  -> test-bin-test-v1.0.0-linux-amd64-very-long-asset-name  ) "
 					expectedArm64 := "arm64? (   https://github.com/test/test/releases/download/v1.0.0/test-v1.0.0-linux-arm64-very-long-asset-name  -> test-bin-test-v1.0.0-linux-arm64-very-long-asset-name  )"
 					expectedFull := expectedAmd64 + "  " + expectedArm64 + "  "
-					require.Equal(t, expectedFull, evaluatedSRC_URI, "Evaluated SRC_URI does not perfectly match expected logical value")
+					require.Equal(t, strings.Fields(expectedFull), strings.Fields(evaluatedSRC_URI), "Evaluated SRC_URI does not perfectly match expected logical value")
 
 					g2LogPath := filepath.Join(tempDir, "g2_install_log.txt")
 					logData, err := os.ReadFile(g2LogPath)
@@ -429,23 +394,11 @@ fi
 	require.NoError(t, err, "Ebuild should have been generated")
 
 	// Evaluate SRC_URI
-	var srcURILines []string
 	ebuildLines := strings.Split(string(ebuildContent), "\n")
-	for _, line := range ebuildLines {
-		if strings.HasPrefix(strings.TrimSpace(line), "SRC_URI=") || strings.HasPrefix(strings.TrimSpace(line), "SRC_URI+=") {
-			srcURILines = append(srcURILines, line)
-		}
-	}
-	srcURIScript := "P=which-browser-bin\nPV=0.2.6_p44\n" + strings.Join(srcURILines, "\n")
-	srcURIScript += "\nprintf '%s' \"$SRC_URI\""
-
-	evalCmd := exec.Command("bash", "-c", srcURIScript)
-	output, evalErr := evalCmd.Output()
-	require.NoError(t, evalErr, "Evaluating SRC_URI failed")
-	evaluatedSRCURI := string(output)
+	evaluatedSRCURI := evalIssue172Field(t, ebuildLines, "SRC_URI", "P=which-browser-bin\nPV=0.2.6_p44")
 
 	expectedURI := " amd64? (   " + ts.URL + "/downloads/v0.2.6/which_browser-0.2.6+44-linux.deb  -> which-browser-bin-which_browser-0.2.6+44-linux.deb  )  "
-	require.Equal(t, expectedURI, evaluatedSRCURI)
+	require.Equal(t, strings.Fields(expectedURI), strings.Fields(evaluatedSRCURI))
 
 	manifestLogPath := filepath.Join(tempDir, "g2_manifest_log.txt")
 	manifestLogContent, err := os.ReadFile(manifestLogPath)

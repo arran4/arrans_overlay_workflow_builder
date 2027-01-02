@@ -1,13 +1,13 @@
 package arrans_overlay_workflow_builder
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -77,24 +77,8 @@ Binary arm64=>test-${TAG}-linux-arm64-very-long-asset-name > test > test
 	require.NoError(t, err)
 
 	lines := strings.Split(string(ebuildContent), "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(line, "# Generated via") || unavoidableSRCURIWidth(line) {
-			continue
-		}
-		pos := 0
-		for _, ch := range line {
-			if ch == '\t' {
-				pos += 4
-			} else {
-				pos += 1
-			}
-		}
-		if pos > 80 {
-			t.Errorf("Ebuild line %d exceeds 80 characters (width %d): %s", i+1, pos, line)
-		}
-	}
-	// The fixture places a literal ${P} across the 65-column DESCRIPTION
-	// chunk boundary. Check semantic reconstruction, not just line widths.
+	assertIssue172Widths(t, lines)
+	// Preserve a literal ${P} expansion even in a long scalar DESCRIPTION.
 	got := evalIssue172Field(t, lines, "DESCRIPTION", "P=test-bin")
 	require.Equal(t, "123456789012345678901234567890123456789012345678901234567890123test-bin", got)
 }
@@ -181,8 +165,8 @@ Binary amd64=>test-${TAG}.AppImage > test.AppImage
 	want := "sys-fs/fuse:0 dev-libs/glib dev-libs/libxml2 dev-libs/openssl" +
 		" media-libs/fontconfig media-libs/freetype sys-libs/zlib" +
 		" x11-libs/libX11 x11-libs/libXext x11-libs/libXrender x11-libs/libxcb"
-	require.Equal(t, want, got,
-		"AppImage RDEPEND must preserve the exact canonical order and spacing")
+	require.Equal(t, strings.Fields(want), strings.Fields(got),
+		"AppImage RDEPEND must preserve canonical dependency order")
 }
 
 func TestIssue172GithubCmakeDependencyWidthAndSemantics(t *testing.T) {
@@ -248,15 +232,7 @@ License MIT
 	lines := strings.Split(string(ebuildData), "\n")
 	assertIssue172Widths(t, lines)
 
-	var assignments []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "DEPEND=") || strings.HasPrefix(trimmed, "DEPEND+=") ||
-			strings.HasPrefix(trimmed, "RDEPEND=") || strings.HasPrefix(trimmed, "RDEPEND+=") ||
-			strings.HasPrefix(trimmed, "BDEPEND=") || strings.HasPrefix(trimmed, "BDEPEND+=") {
-			assignments = append(assignments, line)
-		}
-	}
+	assignments := metadataAssignmentLines(t, lines, "DEPEND", "RDEPEND", "BDEPEND")
 
 	evalScript := strings.Join(assignments, "\n") + `
 printf '%s\0%s\0%s' "$DEPEND" "$RDEPEND" "$BDEPEND"
@@ -272,49 +248,125 @@ printf '%s\0%s\0%s' "$DEPEND" "$RDEPEND" "$BDEPEND"
 		" kde-frameworks/ki18n:6 kde-frameworks/kwidgetsaddons:6"
 	wantBDepend := "virtual/pkgconfig kde-frameworks/extra-cmake-modules:0 dev-qt/qttools:6[linguist]"
 
-	require.Equal(t, wantDepend, parts[0])
-	require.Equal(t, wantDepend, parts[1], "RDEPEND must evaluate to DEPEND")
-	require.Equal(t, wantBDepend, parts[2])
+	require.Equal(t, strings.Fields(wantDepend), strings.Fields(parts[0]))
+	require.Equal(t, parts[0], parts[1], "RDEPEND must evaluate to DEPEND")
+	require.Equal(t, strings.Fields(wantBDepend), strings.Fields(parts[2]))
+}
+
+// Count double quotes that are not escaped. Generated metadata consists of
+// one double-quoted assignment, possibly spanning several physical lines.
+// Evaluate the actual Bash syntax, rather than reimplementing its expansion.
+func unescapedDoubleQuotes(line string) int {
+	n, slashes := 0, 0
+	for _, r := range line {
+		if r == '\\' {
+			slashes++
+			continue
+		}
+		if r == '"' && slashes%2 == 0 {
+			n++
+		}
+		slashes = 0
+	}
+	return n
+}
+
+func metadataAssignmentLines(t *testing.T, lines []string, names ...string) []string {
+	t.Helper()
+	seen := map[string]int{}
+	var out []string
+	open := false
+	for _, line := range lines {
+		if open {
+			out = append(out, line)
+			open = unescapedDoubleQuotes(line)%2 == 0
+			continue
+		}
+		for _, name := range names {
+			require.False(t, strings.HasPrefix(line, name+"+="), "generated metadata must not append: %s", line)
+			if strings.HasPrefix(line, name+"=") {
+				seen[name]++
+				out = append(out, line)
+				open = unescapedDoubleQuotes(line)%2 != 0
+				break
+			}
+		}
+	}
+	require.False(t, open, "unclosed generated metadata assignment")
+	for _, name := range names {
+		require.Equal(t, 1, seen[name], "exactly one assignment for %s", name)
+	}
+	return out
+}
+
+func metadataList(name string) bool {
+	switch name {
+	case "HOMEPAGE", "SRC_URI", "LICENSE", "KEYWORDS", "IUSE", "REQUIRED_USE", "DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND":
+		return true
+	}
+	return false
+}
+
+func widthPositions(line string) int {
+	width := 0
+	for _, r := range line {
+		if r == '\t' {
+			width += 4
+		} else {
+			width++
+		}
+	}
+	return width
 }
 
 func assertIssue172Widths(t *testing.T, lines []string) {
 	t.Helper()
+	metadata := ""
 	for i, line := range lines {
-		if strings.HasPrefix(line, "# Generated via") || unavoidableSRCURIWidth(line) {
-			continue
-		}
-		width := 0
-		for _, r := range line {
-			if r == '\t' {
-				width += 4
-			} else {
-				width++
+		// Do not accidentally exempt shell/body lines: only a known metadata
+		// block or a complete scalar assignment can have an unavoidable width.
+		if metadata == "" {
+			name, _, ok := strings.Cut(line, "=")
+			if ok && metadataList(name) && unescapedDoubleQuotes(line)%2 != 0 {
+				metadata = name
 			}
 		}
-		require.LessOrEqualf(t, width, 80, "ebuild line %d exceeds 80 positions: %q", i+1, line)
+		if widthPositions(line) > 80 {
+			require.Truef(t, unavoidableMetadataWidth(line, metadata), "ebuild line %d exceeds 80 positions: %q", i+1, line)
+		}
+		if metadata != "" && unescapedDoubleQuotes(line)%2 != 0 && !strings.HasPrefix(line, metadata+"=") {
+			metadata = ""
+		}
 	}
+}
+
+func unavoidableMetadataWidth(line, listField string) bool {
+	if strings.HasPrefix(line, `DESCRIPTION="`) && strings.HasSuffix(line, `"`) && unescapedDoubleQuotes(line) == 2 {
+		// DESCRIPTION is a scalar, with no safe newline/indentation
+		// semantics; preserve it as an ordinary assignment.
+		return widthPositions(line) > 80
+	}
+	if !metadataList(listField) || !strings.HasPrefix(line, "\t") {
+		return false
+	}
+	// Long indivisible token on its own line. No exemption for URL+rename,
+	// unrelated commands, or multiple tokens that should have been wrapped.
+	fields := strings.Fields(line)
+	return len(fields) == 1 && widthPositions(line) > 80
 }
 
 func evalIssue172Field(t *testing.T, lines []string, name, preamble string) string {
 	t.Helper()
-	var assignments []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, name+"=") || strings.HasPrefix(trimmed, name+"+=") {
-			assignments = append(assignments, line)
-		}
-	}
-	require.NotEmptyf(t, assignments, "missing %s assignments", name)
-
+	assignments := metadataAssignmentLines(t, lines, name)
 	script := preamble + "\n" + strings.Join(assignments, "\n") + "\nprintf '%s' \"$" + name + "\""
 	cmd := exec.Command("bash", "-c", script)
 	output, err := cmd.Output()
 	require.NoError(t, err)
 	value := string(output)
-	require.NotContains(t, value, "\n")
-	require.NotContains(t, value, "\t")
-	require.NotContains(t, value, `\n`)
-	require.NotContains(t, value, `\t`)
+	if !metadataList(name) {
+		require.NotContains(t, value, "\n")
+		require.NotContains(t, value, "\t")
+	}
 	return value
 }
 
@@ -432,29 +484,65 @@ Binary amd64=>test-${TAG}-linux-amd64 > test > test
 	require.Contains(t, got, fmt.Sprintf("`touch %s`", canaryFile2))
 }
 
-// Only a single indivisible SRC_URI URL may exceed the source width budget.
-// Other metadata, short URLs, and lines combining URL and conditional/rename
-// tokens still have to fit; URL presence alone never exempts a line.
-var isolatedSRCURIURL = regexp.MustCompile(`^SRC_URI\+="(https?://[^[:space:]"]+) ?"$`)
-
-func unavoidableSRCURIWidth(line string) bool {
-	match := isolatedSRCURIURL.FindStringSubmatch(line)
-	return match != nil && len([]rune(match[1])) > 80-len(`SRC_URI+="`)-1
-}
-
-func TestUnavoidableSRCURIWidth(t *testing.T) {
+func TestUnavoidableMetadataWidth(t *testing.T) {
 	longURL := "https://example.org/" + strings.Repeat("a", 80)
 	for _, tc := range []struct {
-		line   string
-		exempt bool
+		line, field string
+		exempt      bool
 	}{
-		{`SRC_URI+="` + longURL + ` "`, true},
-		{`SRC_URI+="https://example.org/a "`, false},
-		{`DESCRIPTION+="` + longURL + `"`, false},
-		{`SRC_URI+="amd64? ( ` + longURL + ` )"`, false},
-		{`SRC_URI+="` + longURL + ` -> target"`, false},
-		{`SRC_URI+="https://example.org/a ` + strings.Repeat("x ", 60) + `"`, false},
+		{"\t" + longURL, "SRC_URI", true},
+		{"\thttps://example.org/a", "SRC_URI", false},
+		{`DESCRIPTION="` + longURL + `"`, "", true},
+		{"\tamd64? ( " + longURL + " )", "SRC_URI", false},
+		{"\t" + longURL + " -> target", "SRC_URI", false},
+		{"\t" + longURL, "", false},
+		{"\tlong-command " + longURL, "", false},
+		{"  " + longURL, "SRC_URI", false},
 	} {
-		require.Equal(t, tc.exempt, unavoidableSRCURIWidth(tc.line), "%s", tc.line)
+		require.Equal(t, tc.exempt, unavoidableMetadataWidth(tc.line, tc.field), "%s", tc.line)
 	}
+}
+
+// Exercise the exact shared template function with a representative
+// three-architecture recipe, nested dependency conditions and an indivisible
+// URI. Use Bash for both rendering and evaluation, never a synthetic parser.
+func TestConventionalMetadataAssignments(t *testing.T) {
+	tmpl, err := ParseWorkflowTemplates()
+	require.NoError(t, err)
+	var helper bytes.Buffer
+	require.NoError(t, tmpl.ExecuteTemplate(&helper, "metadata", nil))
+	description := "  Yet another semantic version incrementor and tagger for git  "
+	uriBase := "https://github.com/arran4/git-tag-inc/releases/download/v1.3.12/git-tag-inc_1.3.12_linux_"
+	src := " amd64? (   " + uriBase + "amd64.tar.gz -> ${P}-git-tag-inc_${PV}_linux_amd64.tar.gz  ) arm? ( " +
+		uriBase + "armv7.tar.gz -> ${P}-git-tag-inc_${PV}_linux_armv7.tar.gz ) arm64? ( " +
+		uriBase + "arm64.tar.gz -> ${P}-git-tag-inc_${PV}_linux_arm64.tar.gz ) "
+	deps := "doc? ( || ( >=app-doc/doxygen-1.9.8 dev-util/gi-docgen ) ) dev-libs/libxml2 dev-libs/openssl app-arch/zstd"
+	cmd := exec.Command("bash", "-c", helper.String()+`
+set -euo pipefail
+emit_metadata_field DESCRIPTION "$1"
+emit_metadata_field SRC_URI "$2"
+emit_metadata_field LICENSE BSD
+emit_metadata_field IUSE " doc"
+emit_metadata_field KEYWORDS "~amd64 ~arm ~arm64"
+emit_metadata_field REQUIRED_USE ""
+emit_metadata_field RDEPEND "$3"
+`, "metadata-fixture", description, src, deps)
+	data, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", data)
+	out := string(data)
+	require.Contains(t, out, "DESCRIPTION=\""+description+"\"")
+	require.Contains(t, out, "LICENSE=\"BSD\"")
+	require.Contains(t, out, "IUSE=\"doc\"")
+	require.Contains(t, out, "KEYWORDS=\"~amd64 ~arm ~arm64\"")
+	require.Contains(t, out, "REQUIRED_USE=\"\"")
+	require.Contains(t, out, "SRC_URI=\"\n\tamd64? (\n\t\t"+uriBase+"amd64.tar.gz\n")
+	require.Contains(t, out, "\n\t\t-> ${P}-git-tag-inc_${PV}_linux_amd64.tar.gz\n\t)")
+	require.Contains(t, out, "RDEPEND=\"\n\tdoc? (\n\t\t|| (\n")
+	lines := strings.Split(out, "\n")
+	assertIssue172Widths(t, lines)
+	require.Equal(t, description, evalIssue172Field(t, lines, "DESCRIPTION", ""))
+	require.Equal(t, strings.Fields(strings.NewReplacer("${P}", "git-tag-inc-bin-1.3.12", "${PV}", "1.3.12").Replace(src)), strings.Fields(evalIssue172Field(t, lines, "SRC_URI", "P=git-tag-inc-bin-1.3.12\nPV=1.3.12")))
+	require.Equal(t, strings.Fields(deps), strings.Fields(evalIssue172Field(t, lines, "RDEPEND", "")))
+	require.Equal(t, "doc", evalIssue172Field(t, lines, "IUSE", ""))
+	require.Empty(t, evalIssue172Field(t, lines, "REQUIRED_USE", ""))
 }
